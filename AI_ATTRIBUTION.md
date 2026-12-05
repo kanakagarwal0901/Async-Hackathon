@@ -26,4 +26,5 @@ Per **ETHGlobal Agentic Markets** rules on **Use of AI Tools**:
 | `agent/src/bonzoService.ts` | Live Bonzo Finance Testnet market reader | Human-directed, AI-scaffolded | Queries `0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024` |
 | `agent/src/server.ts` | Express API + HTTP 402 endpoint | Human-directed, AI-scaffolded | Exposes `/api/x402/protect`, `/api/simulate/drain` |
 | `agent/test/anomalyDetector.test.ts` | Node unit tests for anomaly detector | Human-directed, AI-drafted | Verified via `npm test` |
-| `web/src/app/**` | Next.js live dashboard & API routes | Human-directed, AI-scaffolded | Live Sepolia ENSv2, Hedera & Bonzo Testnet reads |
+| `web/src/app/**`, `web/tailwind.config.ts` | Next.js live dashboard, Apple-style tokens & API routes | Human-directed, AI-scaffolded | Live Sepolia ENSv2, Hedera & Bonzo Testnet reads |
+| `web/src/components/**`, `web/src/types/sentinel.ts` | Modular Apple-style nav, TVL velocity chart, ENSv2/Bloxchain panels, Hedera ledger & product tour | Human-directed, AI-scaffolded | Verified with `next build` & browser inspection (`0 FAIL, 0 WARN`) |
