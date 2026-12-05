@@ -7,6 +7,7 @@ import type { LedgerRow, PnlSummary } from "@/types/sentinel";
 interface HederaLedgerPanelProps {
   ledger: LedgerRow[];
   pnlSummary: PnlSummary | null;
+  x402PriceHbar?: number | null;
   onRunX402AutoPay: () => void;
   busyAction: string | null;
 }
@@ -16,6 +17,7 @@ type LedgerFilter = "ALL" | "REVENUE" | "COST" | "AUDIT";
 export function HederaLedgerPanel({
   ledger,
   pnlSummary,
+  x402PriceHbar,
   onRunX402AutoPay,
   busyAction,
 }: HederaLedgerPanelProps) {
@@ -76,7 +78,9 @@ export function HederaLedgerPanel({
         >
           {busyAction === "x402"
             ? "Processing Payment..."
-            : "Run Paid Safety Check (0.25 HBAR)"}
+            : typeof x402PriceHbar === "number"
+              ? `Run Paid Safety Check (${x402PriceHbar} HBAR)`
+              : "Run Paid Safety Check (Live x402)"}
         </button>
       </div>
 

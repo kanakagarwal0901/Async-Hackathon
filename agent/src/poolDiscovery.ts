@@ -182,8 +182,8 @@ async function discoverAaveV3Sepolia(
       const isFrozen = cfg[9];
       const aTokenAddress = tokenAddrs[0];
 
-      // Read real on-chain liquid cash sitting in the aToken contract, plus wallet's staked aToken balance
-      const [cashRaw, userATokenBal] = await Promise.all([
+      // Read real on-chain liquid cash sitting in the aToken contract, plus wallet's staked aToken & wallet ERC20 balances
+      const [cashRaw, userATokenBal, walletTokenBal] = await Promise.all([
         client.readContract({
           address: reserve.tokenAddress,
           abi: ERC20_ABI,
@@ -193,6 +193,14 @@ async function discoverAaveV3Sepolia(
         agentAddress
           ? client.readContract({
               address: aTokenAddress,
+              abi: ERC20_ABI,
+              functionName: "balanceOf",
+              args: [agentAddress],
+            })
+          : Promise.resolve(0n),
+        agentAddress
+          ? client.readContract({
+              address: reserve.tokenAddress,
               abi: ERC20_ABI,
               functionName: "balanceOf",
               args: [agentAddress],
@@ -209,6 +217,7 @@ async function discoverAaveV3Sepolia(
       const availableLiquidity = Number(formatUnits(cashRaw, decimals));
       const totalAssets = Number(formatUnits(totalSupplyRaw, decimals));
       const userStaked = Number(formatUnits(userATokenBal, decimals));
+      const walletBalance = Number(formatUnits(walletTokenBal, decimals));
       const rawOracle = oraclePricesRaw[idx];
       const oraclePriceUsd =
         typeof rawOracle === "bigint" && rawOracle > 0n
@@ -231,6 +240,7 @@ async function discoverAaveV3Sepolia(
         stakeSupported: isActive && !isFrozen,
         stakerAddress: agentAddress,
         userStaked,
+        walletBalance,
         timestampMs: now,
         blockNumber,
         availableLiquidity,
@@ -272,12 +282,22 @@ async function discoverCompoundV3Sepolia(
       : Promise.resolve(0n),
   ]);
 
-  const supplyRatePerSec = await client.readContract({
-    address: comet,
-    abi: COMPOUND_COMET_ABI,
-    functionName: "getSupplyRate",
-    args: [utilRaw],
-  });
+  const [supplyRatePerSec, walletBaseBalRaw] = await Promise.all([
+    client.readContract({
+      address: comet,
+      abi: COMPOUND_COMET_ABI,
+      functionName: "getSupplyRate",
+      args: [utilRaw],
+    }),
+    agentAddress
+      ? client.readContract({
+          address: baseToken,
+          abi: ERC20_ABI,
+          functionName: "balanceOf",
+          args: [agentAddress],
+        })
+      : Promise.resolve(0n),
+  ]);
 
   const decimals = Number(dec);
   const totalAssets = Number(formatUnits(totalSupRaw, decimals));
@@ -300,7 +320,9 @@ async function discoverCompoundV3Sepolia(
       isActive: true,
       isFrozen: false,
       stakeSupported: false,
+      stakerAddress: agentAddress,
       userStaked: Number(formatUnits(userBalRaw, decimals)),
+      walletBalance: Number(formatUnits(walletBaseBalRaw, decimals)),
       timestampMs: Date.now(),
       availableLiquidity,
       totalAssets,

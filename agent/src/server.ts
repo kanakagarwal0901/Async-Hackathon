@@ -49,6 +49,8 @@ app.get("/api/health", (_req, res) => {
       hederaX402Ready: x402Engine.isConfigured(),
       realStakerReady: staker.isConfigured(),
       monitorActive: snapshotState.monitor.active,
+      x402PriceHbar: Number(X402_PRICE_TINYBAR) / 100_000_000,
+      x402PriceTinybar: X402_PRICE_TINYBAR,
     },
     policy: detector.getPolicy(),
   });

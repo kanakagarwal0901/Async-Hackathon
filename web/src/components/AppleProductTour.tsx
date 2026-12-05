@@ -4,21 +4,38 @@ import React, { useState } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
 
 interface AppleProductTourProps {
-  rescueDropPct: number;
-  windowMinutes: number;
+  rescueDropPct: number | null;
+  windowMinutes: number | null;
+  fastVelocityDropPct: number | null;
+  fastVelocityWindowMin: number | null;
+  maxUtilPct: number | null;
+  oracleDeviationPct: number | null;
   onOpenProofs: () => void;
 }
 
 export function AppleProductTour({
   rescueDropPct,
   windowMinutes,
+  fastVelocityDropPct,
+  fastVelocityWindowMin,
+  maxUtilPct,
+  oracleDeviationPct,
   onOpenProofs,
 }: AppleProductTourProps) {
   const [sampleAmount, setSampleAmount] = useState<number>(10000);
   const [dropPct, setDropPct] = useState<number>(60);
 
   const rescuedAmount =
-    dropPct >= rescueDropPct ? Math.round(sampleAmount * (1 - dropPct / 100)) : sampleAmount;
+    rescueDropPct != null && dropPct >= rescueDropPct
+      ? Math.round(sampleAmount * (1 - dropPct / 100))
+      : sampleAmount;
+
+  const rescueLabel = rescueDropPct != null ? `${rescueDropPct}%` : "—";
+  const windowLabel = windowMinutes != null ? `${windowMinutes}` : "—";
+  const fastDropLabel = fastVelocityDropPct != null ? `${fastVelocityDropPct}%` : "—";
+  const fastWinLabel = fastVelocityWindowMin != null ? `${fastVelocityWindowMin}` : "—";
+  const utilLabel = maxUtilPct != null ? `${maxUtilPct}%` : "—";
+  const oracleLabel = oracleDeviationPct != null ? `${oracleDeviationPct}%` : "—";
 
   return (
     <section className="bg-[#000000] text-[#ffffff] rounded-2xl p-6 sm:p-10 space-y-8">
@@ -29,8 +46,8 @@ export function AppleProductTour({
           </h2>
           <p className="text-[15px] text-[#a1a1a6] leading-relaxed">
             When a lending vault runs into trouble, human investors notice hours too late.
-            SentinelYield watches every {windowMinutes}-minute window and pulls your funds out the
-            moment a vault loses {rescueDropPct}% of its cash.
+            SentinelYield watches every {windowLabel}-minute window and pulls your funds out the
+            moment a vault loses {rescueLabel} of its cash.
           </p>
         </div>
         <button
@@ -50,8 +67,8 @@ export function AppleProductTour({
               1. We skip overloaded &amp; mispriced vaults automatically
             </div>
             <p className="text-[13px] text-[#a1a1a6]">
-              If a vault is over 92% borrowed or its price feed drifts over 5%, we block it right
-              away so your money never gets stuck.
+              If a vault is over {utilLabel} borrowed or its price feed drifts over {oracleLabel},
+              we block it right away so your money never gets stuck.
             </p>
           </div>
           <div className="p-5 rounded-lg bg-[#161617] border border-[#2c2c2e] space-y-1">
@@ -68,8 +85,8 @@ export function AppleProductTour({
               3. Fast 50% caution exit &amp; 100% emergency exit
             </div>
             <p className="text-[13px] text-[#a1a1a6]">
-              A sudden 15% drop in 2 minutes triggers a 50% caution exit. A {rescueDropPct}% drop in{" "}
-              {windowMinutes} minutes exits 100% and logs proof on Hedera.
+              A sudden {fastDropLabel} drop in {fastWinLabel} minutes triggers a 50% caution exit.
+              A {rescueLabel} drop in {windowLabel} minutes exits 100% and logs proof on Hedera.
             </p>
           </div>
         </div>
@@ -100,7 +117,7 @@ export function AppleProductTour({
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[13px]">
                 <label htmlFor="beginner-drain-slider" className="text-[#a1a1a6]">
-                  Suppose a vault suddenly loses this much cash in {windowMinutes} mins:
+                  Suppose a vault suddenly loses this much cash in {windowLabel} mins:
                 </label>
                 <span className="font-semibold text-[#2997ff] tabular-nums">{dropPct}%</span>
               </div>
@@ -115,9 +132,11 @@ export function AppleProductTour({
                 className="w-full accent-[#2997ff]"
               />
               <p className="text-[12px] text-[#a1a1a6]">
-                {dropPct >= rescueDropPct
-                  ? `At ${dropPct}% loss, our ${rescueDropPct}% safety alarm fires and pulls your remaining funds out immediately.`
-                  : `Below ${rescueDropPct}%, the vault stays under close watch without panicking on normal withdrawals.`}
+                {rescueDropPct == null
+                  ? "Loading live emergency threshold from agent policy..."
+                  : dropPct >= rescueDropPct
+                    ? `At ${dropPct}% loss, our ${rescueLabel} safety alarm fires and pulls your remaining funds out immediately.`
+                    : `Below ${rescueLabel}, the vault stays under close watch without panicking on normal withdrawals.`}
               </p>
             </div>
           </div>

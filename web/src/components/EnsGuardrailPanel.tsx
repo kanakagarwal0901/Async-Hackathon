@@ -55,9 +55,14 @@ export function EnsGuardrailPanel({
   policy,
   busyAction,
 }: EnsGuardrailPanelProps) {
-  const dropRulePct = policy?.maxTvlDropPct ?? 50;
-  const windowMin = policy ? Math.round(policy.windowMs / 60_000) : 10;
-  const maxUtilPct = policy ? (policy.maxUtilizationBps / 100).toFixed(0) : "92";
+  const dropRulePct = policy ? String(policy.maxTvlDropPct) : "—";
+  const windowMin = policy ? String(Math.round(policy.windowMs / 60_000)) : "—";
+  const fastPct = policy ? String(policy.fastVelocityDropPct) : "—";
+  const fastWinMin = policy ? String(Math.round(policy.fastVelocityWindowMs / 60_000)) : "—";
+  const steadyPct = policy ? String(policy.sustainedDrainDropPct) : "—";
+  const maxUtilPct = policy ? (policy.maxUtilizationBps / 100).toFixed(0) : "—";
+  const cashDropPct = policy ? String(policy.cashCrunchDropPct) : "—";
+  const oraclePct = policy ? String(policy.maxOracleDeviationPct) : "—";
 
   return (
     <div className="space-y-5">
@@ -109,14 +114,14 @@ export function EnsGuardrailPanel({
           <div className="p-3 rounded-lg bg-[#f5f5f7]">
             <div className="text-[12px] text-[#6e6e73]">Tier 1: Fast Drop</div>
             <div className="font-semibold text-[#1d1d1f] mt-0.5">
-              &ge;{policy?.fastVelocityDropPct ?? 15}% in 2m
+              &ge;{fastPct}% in {fastWinMin}m
             </div>
             <div className="text-[12px] text-[#5c5c62]">Pulls 50%–100% out</div>
           </div>
           <div className="p-3 rounded-lg bg-[#f5f5f7]">
             <div className="text-[12px] text-[#6e6e73]">Tier 2: Steady Drain</div>
             <div className="font-semibold text-[#1d1d1f] mt-0.5">
-              &ge;{policy?.sustainedDrainDropPct ?? 30}% in {windowMin}m
+              &ge;{steadyPct}% in {windowMin}m
             </div>
             <div className="text-[12px] text-[#5c5c62]">100% exit + block</div>
           </div>
@@ -131,13 +136,13 @@ export function EnsGuardrailPanel({
             <div className="text-[12px] text-[#6e6e73]">Guard 4: Cash Crunch</div>
             <div className="font-semibold text-[#1d1d1f] mt-0.5">&gt;{maxUtilPct}% full</div>
             <div className="text-[12px] text-[#5c5c62]">
-              Or &gt;{policy?.cashCrunchDropPct ?? 35}% cash drop
+              Or &gt;{cashDropPct}% cash drop
             </div>
           </div>
           <div className="p-3 rounded-lg bg-[#f5f5f7] col-span-2 sm:col-span-1">
             <div className="text-[12px] text-[#6e6e73]">Guard 5: Price Check</div>
             <div className="font-semibold text-[#1d1d1f] mt-0.5">
-              &gt;{policy?.maxOracleDeviationPct ?? 5}% mismatch
+              &gt;{oraclePct}% mismatch
             </div>
             <div className="text-[12px] text-[#5c5c62]">Chainlink vs. vault price</div>
           </div>
@@ -342,7 +347,7 @@ export function EnsGuardrailPanel({
                   type="text"
                   value={ensInput}
                   onChange={(e) => onChangeEnsInput(e.target.value)}
-                  placeholder="sentinelyield.eth"
+                  placeholder="your-agent.eth"
                   aria-label="Enter agent name to verify"
                   className="w-full h-9 pl-8 pr-3 text-[13px] bg-[#f5f5f7] border border-[#d2d2d7] rounded-full text-[#1d1d1f] placeholder:text-[#6e6e73] focus:outline-none focus:bg-[#ffffff] focus:border-[#0071e3]"
                 />

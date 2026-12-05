@@ -33,6 +33,8 @@ import {
 
 interface Eip1193Provider {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+  on?: (event: string, listener: (...args: unknown[]) => void) => void;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
 }
 
 function getEthereumProvider(): Eip1193Provider | null {
@@ -96,6 +98,13 @@ function formatCash(num: number): string {
   return "0";
 }
 
+function formatWalletBal(num: number | undefined): string {
+  if (num == null || !Number.isFinite(num) || num <= 0) return "0";
+  if (num >= 1_000) return num.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  if (num >= 1) return num.toFixed(2);
+  return num.toFixed(4);
+}
+
 export default function SentinelYieldConsole() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [pools, setPools] = useState<LivePool[]>([]);
@@ -122,7 +131,9 @@ export default function SentinelYieldConsole() {
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [stakeAmount, setStakeAmount] = useState<string>("250");
-  const prevBestSymbolRef = useRef<string | null>(null);
+  const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
+  const prevInvestSymbolRef = useRef<string | null>(null);
+  const connectedWalletRef = useRef<string | null>(null);
   const [monitorEvents, setMonitorEvents] = useState<MonitorEvent[]>([]);
   const [blacklistedPools, setBlacklistedPools] = useState<BlacklistedPoolEntry[]>([]);
   const [scanCount, setScanCount] = useState<number>(0);
@@ -185,10 +196,14 @@ export default function SentinelYieldConsole() {
     if (discovery?.agentHederaHbarBalance !== undefined) {
       setHederaBalance(discovery.agentHederaHbarBalance);
     }
-    const resolvedSepoliaAddr = discovery?.callerAddress || discovery?.agentSepoliaAddress;
-    if (resolvedSepoliaAddr) setSepoliaAccount(resolvedSepoliaAddr);
-    if (discovery?.agentSepoliaEthBalance !== undefined) {
-      setSepoliaBalance(discovery.agentSepoliaEthBalance);
+    if (!connectedWalletRef.current) {
+      const resolvedSepoliaAddr = discovery?.callerAddress || discovery?.agentSepoliaAddress;
+      if (resolvedSepoliaAddr) setSepoliaAccount(resolvedSepoliaAddr);
+      if (discovery?.agentSepoliaEthBalance !== undefined) {
+        setSepoliaBalance(discovery.agentSepoliaEthBalance);
+      }
+    } else {
+      setSepoliaAccount(connectedWalletRef.current);
     }
     if (discovery?.discoveredAtMs) setLastUpdatedMs(discovery.discoveredAtMs);
 
@@ -210,6 +225,7 @@ export default function SentinelYieldConsole() {
           isFrozen: Boolean(raw.isFrozen ?? false),
           stakeSupported: Boolean(raw.stakeSupported ?? false),
           userStaked: Number(raw.userStaked ?? 0),
+          walletBalance: Number(raw.walletBalance ?? 0),
           availableLiquidity: Number(raw.availableLiquidity ?? 0),
           totalAssets: Number(raw.totalAssets ?? 0),
           utilizationBps: Number(raw.utilizationBps ?? 0),
@@ -301,8 +317,12 @@ export default function SentinelYieldConsole() {
         const data = await res.json();
         if (data.hederaAccount) setHederaAccount(data.hederaAccount);
         setHederaBalance(data.hederaHbarBalance ?? null);
-        if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
-        setSepoliaBalance(data.sepoliaEthBalance ?? null);
+        if (!connectedWalletRef.current) {
+          if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
+          setSepoliaBalance(data.sepoliaEthBalance ?? null);
+        } else {
+          setSepoliaAccount(connectedWalletRef.current);
+        }
         if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
         if (data.discoveredAtMs) setLastUpdatedMs(data.discoveredAtMs);
         if (Array.isArray(data.pools)) setPools(data.pools);
@@ -311,6 +331,74 @@ export default function SentinelYieldConsole() {
       }
     },
     [applyAgentState, activeCaller]
+  );
+
+  const fetchConnectedEthBalance = useCallback(async (account: string) => {
+    const eth = getEthereumProvider();
+    if (!eth) return;
+    try {
+      const hexBal = (await eth.request({
+        method: "eth_getBalance",
+        params: [account, "latest"],
+      })) as string;
+      if (typeof hexBal === "string" && hexBal.startsWith("0x")) {
+        const wei = BigInt(hexBal);
+        const ethNum = Number(wei) / 1e18;
+        setSepoliaBalance(ethNum.toFixed(4));
+      }
+    } catch {
+      // Ignore transient RPC read error from browser provider
+    }
+  }, []);
+
+  const fetchHealth = useCallback(async () => {
+    try {
+      const res = await fetch(`${AGENT_URL}/api/health`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setAgentOnline(Boolean(data.ok));
+      if (data.capabilities) setCapabilities(data.capabilities as AgentCapabilities);
+      if (data.policy) setPolicy(data.policy as RiskPolicy);
+      if (data.governedAccount) setBloxchainAccount(String(data.governedAccount));
+      if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
+      if (!connectedWalletRef.current && (data.activeCallerAddress || data.sepoliaAddress)) {
+        setSepoliaAccount(String(data.activeCallerAddress || data.sepoliaAddress));
+      }
+    } catch {
+      // Agent offline on hosted demo
+    }
+  }, []);
+
+  const applyConnectedAccount = useCallback(
+    async (account: string | null, announce = false) => {
+      connectedWalletRef.current = account;
+      setConnectedWallet(account);
+      if (!account) {
+        await fetchHealth();
+        await syncLivePools(false, "");
+        return;
+      }
+      setSepoliaAccount(account);
+      void fetchConnectedEthBalance(account);
+      try {
+        await fetch(`${AGENT_URL}/api/monitor/watch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callerAddress: account }),
+        });
+      } catch {
+        // Offline demo mode continues without crashing
+      }
+      if (announce) {
+        setActionBanner({
+          tone: "success",
+          title: `Wallet Connected (${account.slice(0, 6)}...${account.slice(-4)})`,
+          detail: "Live wallet balances loaded. Deposits and withdrawals will sign from your MetaMask.",
+        });
+      }
+      await syncLivePools(false, account);
+    },
+    [fetchConnectedEthBalance, fetchHealth, syncLivePools]
   );
 
   const connectBrowserWallet = async () => {
@@ -335,24 +423,7 @@ export default function SentinelYieldConsole() {
       } catch {
         // user kept current chain
       }
-      const selected = accounts[0];
-      setConnectedWallet(selected);
-      setSepoliaAccount(selected);
-      try {
-        await fetch(`${AGENT_URL}/api/monitor/watch`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callerAddress: selected }),
-        });
-      } catch {
-        // Offline demo mode continues without crashing
-      }
-      setActionBanner({
-        tone: "success",
-        title: `Wallet Connected (${selected.slice(0, 6)}...${selected.slice(-4)})`,
-        detail: "Deposits and withdrawals will now sign cleanly from your own wallet.",
-      });
-      await syncLivePools(false, selected);
+      await applyConnectedAccount(accounts[0], true);
     } catch (err) {
       setActionBanner({
         tone: "error",
@@ -361,24 +432,6 @@ export default function SentinelYieldConsole() {
       });
     }
   };
-
-  const fetchHealth = useCallback(async () => {
-    try {
-      const res = await fetch(`${AGENT_URL}/api/health`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setAgentOnline(Boolean(data.ok));
-      if (data.capabilities) setCapabilities(data.capabilities as AgentCapabilities);
-      if (data.policy) setPolicy(data.policy as RiskPolicy);
-      if (data.governedAccount) setBloxchainAccount(String(data.governedAccount));
-      if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
-      if (!connectedWallet && (data.activeCallerAddress || data.sepoliaAddress)) {
-        setSepoliaAccount(String(data.activeCallerAddress || data.sepoliaAddress));
-      }
-    } catch {
-      // Agent offline on hosted demo
-    }
-  }, [connectedWallet]);
 
   const fetchPnlLedger = useCallback(async () => {
     try {
@@ -413,19 +466,62 @@ export default function SentinelYieldConsole() {
   }, []);
 
   useEffect(() => {
+    const eth = getEthereumProvider();
+    let mounted = true;
+    if (eth) {
+      void (async () => {
+        try {
+          const existing = (await eth.request({ method: "eth_accounts" })) as string[];
+          if (mounted && Array.isArray(existing) && existing.length > 0 && existing[0]) {
+            await applyConnectedAccount(existing[0], false);
+          }
+        } catch {
+          // ignore
+        }
+      })();
+      const onAccountsChanged = (accountsArg: unknown) => {
+        const arr = Array.isArray(accountsArg) ? (accountsArg as string[]) : [];
+        void applyConnectedAccount(arr[0] ?? null, Boolean(arr[0]));
+      };
+      const onChainChanged = () => {
+        if (connectedWalletRef.current) {
+          void fetchConnectedEthBalance(connectedWalletRef.current);
+          void syncLivePools(true, connectedWalletRef.current);
+        }
+      };
+      eth.on?.("accountsChanged", onAccountsChanged);
+      eth.on?.("chainChanged", onChainChanged);
+      return () => {
+        mounted = false;
+        eth.removeListener?.("accountsChanged", onAccountsChanged);
+        eth.removeListener?.("chainChanged", onChainChanged);
+      };
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [applyConnectedAccount, fetchConnectedEthBalance, syncLivePools]);
+
+  useEffect(() => {
     void fetchHealth();
     void syncLivePools(false);
     void fetchPnlLedger();
+    if (connectedWalletRef.current) {
+      void fetchConnectedEthBalance(connectedWalletRef.current);
+    }
     const interval = setInterval(() => {
       void fetchHealth();
       void syncLivePools(false);
       void fetchPnlLedger();
+      if (connectedWalletRef.current) {
+        void fetchConnectedEthBalance(connectedWalletRef.current);
+      }
     }, 20_000);
     return () => clearInterval(interval);
-  }, [fetchHealth, syncLivePools, fetchPnlLedger]);
+  }, [fetchHealth, syncLivePools, fetchPnlLedger, fetchConnectedEthBalance]);
 
-  const bestStakeablePool = useMemo(() => {
-    const candidates = pools
+  const stakeablePools = useMemo(() => {
+    return pools
       .filter(
         (p) =>
           p.severity !== "CRITICAL" &&
@@ -439,22 +535,31 @@ export default function SentinelYieldConsole() {
         }
         return b.apyBps - a.apyBps;
       });
-    return candidates[0] ?? null;
   }, [pools]);
 
+  const bestStakeablePool = stakeablePools[0] ?? null;
+
+  const activeInvestPool = useMemo(() => {
+    if (selectedPoolId) {
+      const chosen = stakeablePools.find((p) => p.poolId === selectedPoolId);
+      if (chosen) return chosen;
+    }
+    return bestStakeablePool;
+  }, [selectedPoolId, stakeablePools, bestStakeablePool]);
+
   useEffect(() => {
-    const sym = bestStakeablePool?.symbol;
+    const sym = activeInvestPool?.symbol;
     if (!sym) return;
-    if (prevBestSymbolRef.current !== sym) {
-      const prevDefault = prevBestSymbolRef.current
-        ? getDefaultAmount(prevBestSymbolRef.current)
+    if (prevInvestSymbolRef.current !== sym) {
+      const prevDefault = prevInvestSymbolRef.current
+        ? getDefaultAmount(prevInvestSymbolRef.current)
         : "250";
-      if (!prevBestSymbolRef.current || stakeAmount === prevDefault || stakeAmount === "250") {
+      if (!prevInvestSymbolRef.current || stakeAmount === prevDefault || stakeAmount === "250") {
         setStakeAmount(getDefaultAmount(sym));
       }
-      prevBestSymbolRef.current = sym;
+      prevInvestSymbolRef.current = sym;
     }
-  }, [bestStakeablePool?.symbol, stakeAmount]);
+  }, [activeInvestPool?.symbol, stakeAmount]);
 
   const stakedPools = useMemo(() => pools.filter((p) => p.userStaked > 0), [pools]);
   const criticalPools = useMemo(() => pools.filter((p) => p.severity === "CRITICAL"), [pools]);
@@ -491,17 +596,17 @@ export default function SentinelYieldConsole() {
     setBusyAction(poolId ? `stake-${poolId}` : "stake-auto");
     setActionBanner(null);
     const parsedAmount = Number(stakeAmount);
-    const targetPool = poolId ? pools.find((p) => p.poolId === poolId) : bestStakeablePool;
+    const targetPool = poolId ? pools.find((p) => p.poolId === poolId) : activeInvestPool;
     const isTargetVolatile =
       targetPool?.symbol?.toUpperCase() === "WETH" ||
       targetPool?.symbol?.toUpperCase() === "ETH" ||
       targetPool?.symbol?.toUpperCase() === "WBTC";
-    const mismatchWithBest =
-      Boolean(poolId && targetPool && bestStakeablePool && targetPool.symbol !== bestStakeablePool.symbol);
+    const mismatchWithActive =
+      Boolean(poolId && targetPool && activeInvestPool && targetPool.symbol !== activeInvestPool.symbol);
     const effectiveAmount =
       !Number.isFinite(parsedAmount) || parsedAmount <= 0
         ? undefined
-        : mismatchWithBest || (isTargetVolatile && parsedAmount >= 5)
+        : mismatchWithActive || (isTargetVolatile && parsedAmount >= 5)
           ? undefined
           : parsedAmount;
 
@@ -559,6 +664,7 @@ export default function SentinelYieldConsole() {
         }
 
         await syncLivePools(true, connectedWallet);
+        void fetchConnectedEthBalance(connectedWallet);
         setActionBanner({
           tone: "success",
           title: `Invested ${prep.amountStaked} ${prep.symbol} safely`,
@@ -648,6 +754,7 @@ export default function SentinelYieldConsole() {
         })) as string;
         await waitForEvmReceipt(eth, txHash);
         await syncLivePools(true, connectedWallet);
+        void fetchConnectedEthBalance(connectedWallet);
         setActionBanner({
           tone: "success",
           title: `Withdrew ${prep.stakedAmount.toFixed(4)} ${prep.symbol} to Your Wallet`,
@@ -761,9 +868,12 @@ export default function SentinelYieldConsole() {
       }
       await fetchPnlLedger();
       await syncLivePools(false);
+      const paidHbar = data.revenueEntry?.amountHbar ?? capabilities?.x402PriceHbar;
       setActionBanner({
         tone: "success",
-        title: "Paid Safety Check Completed (0.25 HBAR)",
+        title: paidHbar != null
+          ? `Paid Safety Check Completed (${paidHbar} HBAR)`
+          : "Paid Safety Check Completed",
         detail: `Recorded on Hedera (${data.txId || data.settlementMode}).`,
         hashscanUrl: data.hashscanUrl,
       });
@@ -799,8 +909,8 @@ export default function SentinelYieldConsole() {
 
   const parsedStakeNum = Number(stakeAmount);
   const estAnnualEarnings =
-    bestStakeablePool && Number.isFinite(parsedStakeNum) && parsedStakeNum > 0
-      ? (parsedStakeNum * (bestStakeablePool.apyBps / 100)) / 100
+    activeInvestPool && Number.isFinite(parsedStakeNum) && parsedStakeNum > 0
+      ? (parsedStakeNum * (activeInvestPool.apyBps / 100)) / 100
       : 0;
 
   return (
@@ -892,7 +1002,7 @@ export default function SentinelYieldConsole() {
                     </span>
                     <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
                       <strong className="text-[#3fc07a]">
-                        {policy?.maxTvlDropPct ?? 50}%
+                        {policy ? `${policy.maxTvlDropPct}%` : "—"}
                       </strong>{" "}
                       Auto-Rescue Rule
                     </span>
@@ -937,13 +1047,17 @@ export default function SentinelYieldConsole() {
 
                       <button
                         type="button"
-                        onClick={() => void handleStakePool()}
+                        onClick={() => void handleStakePool(bestStakeablePool.poolId)}
                         disabled={busyAction !== null}
                         className="w-full h-11 px-5 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50"
                       >
-                        {busyAction === "stake-auto"
+                        {busyAction === `stake-${bestStakeablePool.poolId}` || busyAction === "stake-auto"
                           ? "Investing..."
-                          : `Invest ${stakeAmount || getDefaultAmount(bestStakeablePool.symbol)} ${bestStakeablePool.symbol} in Best Vault`}
+                          : `Invest ${
+                              activeInvestPool?.poolId === bestStakeablePool.poolId && stakeAmount
+                                ? stakeAmount
+                                : getDefaultAmount(bestStakeablePool.symbol)
+                            } ${bestStakeablePool.symbol} in Best Vault`}
                         <ArrowRight className="w-4 h-4" />
                       </button>
                     </>
@@ -968,15 +1082,57 @@ export default function SentinelYieldConsole() {
                       1. Choose How Much to Invest
                     </h2>
                     <p className="text-[14px] text-[#5c5c62] mt-1">
-                      We automatically select the safest vault with the strongest return.
+                      Defaults to the #1 safest high-yield vault, or switch between any healthy vault below.
                     </p>
                   </div>
 
-                  {bestStakeablePool ? (
+                  {activeInvestPool ? (
                     <div className="space-y-4">
+                      {/* Vault Selector + Live MetaMask / Wallet Balance */}
+                      <div className="p-3.5 rounded-lg bg-[#f5f5f7] border border-[#e5e5ea] space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[12px] text-[#5c5c62]">
+                          <label htmlFor="invest-vault-select" className="font-medium text-[#1d1d1f]">
+                            Target Vault ({stakeablePools.length} open)
+                          </label>
+                          <span className="tabular-nums">
+                            {connectedWallet ? "MetaMask" : "Wallet"}:{" "}
+                            <strong className="text-[#1d1d1f]">
+                              {formatWalletBal(activeInvestPool.walletBalance)}{" "}
+                              {activeInvestPool.symbol}
+                            </strong>
+                            {sepoliaBalance ? (
+                              <span className="text-[#6e6e73]"> · {sepoliaBalance} ETH</span>
+                            ) : null}
+                          </span>
+                        </div>
+                        <select
+                          id="invest-vault-select"
+                          value={
+                            selectedPoolId && stakeablePools.some((p) => p.poolId === selectedPoolId)
+                              ? selectedPoolId
+                              : bestStakeablePool?.poolId ?? ""
+                          }
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            setSelectedPoolId(
+                              bestStakeablePool && nextId === bestStakeablePool.poolId ? null : nextId
+                            );
+                          }}
+                          className="w-full h-9 rounded-full bg-[#ffffff] border border-[#d2d2d7] px-3.5 text-[13px] font-medium text-[#1d1d1f] focus:outline-none focus:border-[#0071e3]"
+                        >
+                          {stakeablePools.map((pool, idx) => (
+                            <option key={pool.poolId} value={pool.poolId}>
+                              {idx === 0 ? "#1 Best: " : ""}
+                              {pool.protocol} · {pool.symbol} ({(pool.apyBps / 100).toFixed(2)}% APY ·{" "}
+                              {formatWalletBal(pool.walletBalance)} in wallet)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
                       {/* Quick Amount Pills */}
                       <div className="flex flex-wrap items-center gap-2">
-                        {getQuickAmounts(bestStakeablePool.symbol).map((amt) => (
+                        {getQuickAmounts(activeInvestPool.symbol).map((amt) => (
                           <button
                             key={amt}
                             type="button"
@@ -987,7 +1143,7 @@ export default function SentinelYieldConsole() {
                                 : "bg-[#f5f5f7] text-[#1d1d1f] hover:bg-[#e8e8ed]"
                             }`}
                           >
-                            {amt} {bestStakeablePool.symbol}
+                            {amt} {activeInvestPool.symbol}
                           </button>
                         ))}
                       </div>
@@ -1012,7 +1168,7 @@ export default function SentinelYieldConsole() {
                               className="w-24 text-[14px] font-semibold text-[#1d1d1f] tabular-nums focus:outline-none"
                             />
                             <span className="text-[13px] text-[#5c5c62]">
-                              {bestStakeablePool.symbol}
+                              {activeInvestPool.symbol}
                             </span>
                           </div>
                         </div>
@@ -1023,7 +1179,7 @@ export default function SentinelYieldConsole() {
                             +{estAnnualEarnings > 0 && estAnnualEarnings < 1
                               ? estAnnualEarnings.toFixed(4)
                               : estAnnualEarnings.toFixed(2)}{" "}
-                            {bestStakeablePool.symbol} / year
+                            {activeInvestPool.symbol} / year
                           </span>
                         </div>
                       </div>
@@ -1040,22 +1196,26 @@ export default function SentinelYieldConsole() {
                           <strong className="text-[#1d1d1f] font-medium">
                             Turn on 24/7 Auto-Rescue
                           </strong>{" "}
-                          (automatically pulls half out early on sudden {policy?.fastVelocityDropPct ?? 15}% drops, or 100% out on {policy?.maxTvlDropPct ?? 50}% drops)
+                          {policy
+                            ? `(automatically pulls half out early on sudden ${policy.fastVelocityDropPct}% drops, or 100% out on ${policy.maxTvlDropPct}% drops)`
+                            : "(automatically protects your deposit against sudden liquidity drops)"}
                         </span>
                       </label>
 
                       <button
                         type="button"
-                        onClick={() => void handleStakePool()}
+                        onClick={() => void handleStakePool(activeInvestPool.poolId)}
                         disabled={busyAction !== null}
                         className="w-full h-11 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
                       >
-                        {busyAction === "stake-auto"
+                        {busyAction === `stake-${activeInvestPool.poolId}` || busyAction === "stake-auto"
                           ? "Investing Safely..."
                           : connectedWallet
-                            ? `Invest from Your Wallet (${(bestStakeablePool.apyBps / 100).toFixed(2)}% / yr)`
-                            : `Invest in ${bestStakeablePool.symbol} Vault (${(
-                                bestStakeablePool.apyBps / 100
+                            ? `Invest ${activeInvestPool.symbol} from Your MetaMask (${(
+                                activeInvestPool.apyBps / 100
+                              ).toFixed(2)}% / yr)`
+                            : `Invest in ${activeInvestPool.symbol} Vault (${(
+                                activeInvestPool.apyBps / 100
                               ).toFixed(2)}% / yr)`}
                       </button>
                     </div>
@@ -1255,6 +1415,7 @@ export default function SentinelYieldConsole() {
               <TvlVelocityChart
                 pools={pools}
                 loading={loadingPools}
+                maxUtilPct={policy ? Math.round(policy.maxUtilizationBps / 100) : null}
                 onStakePool={(id) => void handleStakePool(id)}
                 onWithdrawPool={(id) => void handleWithdrawPool(id)}
                 onSeeAll={() => setActiveTab("vaults")}
@@ -1264,8 +1425,12 @@ export default function SentinelYieldConsole() {
 
             {/* Band 4: Apple Dark Interactive "Why Automated Protection Matters" */}
             <AppleProductTour
-              rescueDropPct={policy?.maxTvlDropPct ?? 50}
-              windowMinutes={policy ? Math.round(policy.windowMs / 60000) : 10}
+              rescueDropPct={policy?.maxTvlDropPct ?? null}
+              windowMinutes={policy ? Math.round(policy.windowMs / 60000) : null}
+              fastVelocityDropPct={policy?.fastVelocityDropPct ?? null}
+              fastVelocityWindowMin={policy ? Math.round(policy.fastVelocityWindowMs / 60000) : null}
+              maxUtilPct={policy ? Math.round(policy.maxUtilizationBps / 100) : null}
+              oracleDeviationPct={policy?.maxOracleDeviationPct ?? null}
               onOpenProofs={() => setActiveTab("safety")}
             />
           </div>
@@ -1279,7 +1444,9 @@ export default function SentinelYieldConsole() {
                 All Live Savings Vaults ({filteredPools.length} of {pools.length})
               </h1>
               <p className="text-[14px] text-[#5c5c62] mt-1">
-                Every lending vault found live across Aave V3, Compound V3, and Bonzo Finance.
+                {protocolsList.length > 1
+                  ? `Live lending vaults discovered across ${protocolsList.slice(1).join(", ")}.`
+                  : "Discovering live lending vaults across connected networks..."}
               </p>
             </div>
 
@@ -1333,7 +1500,7 @@ export default function SentinelYieldConsole() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search coin (e.g. USDC)..."
+                    placeholder="Search asset or vault..."
                     aria-label="Search vaults"
                     className="w-48 h-9 rounded-full border border-[#d2d2d7] bg-[#ffffff] pl-8 pr-3 text-[13px] text-[#1d1d1f] placeholder:text-[#6e6e73] focus:outline-none focus:border-[#0071e3]"
                   />
@@ -1350,7 +1517,8 @@ export default function SentinelYieldConsole() {
                       <th className="py-3 px-3 text-right font-normal">Cash Available</th>
                       <th className="py-3 px-3 text-right font-normal">How Full</th>
                       <th className="py-3 px-3 text-right font-normal">Yearly Return</th>
-                      <th className="py-3 px-3 text-right font-normal">Your Balance</th>
+                      <th className="py-3 px-3 text-right font-normal">In Wallet</th>
+                      <th className="py-3 px-3 text-right font-normal">Deposited</th>
                       <th className="py-3 px-3 font-normal">Safety Check</th>
                       <th className="py-3 px-5 text-right font-normal">Action</th>
                     </tr>
@@ -1393,9 +1561,10 @@ export default function SentinelYieldConsole() {
                           </td>
                           <td
                             className={`py-3.5 px-3 text-right tabular-nums font-medium ${
-                              pool.utilizationBps > 9200
+                              pool.severity === "CRITICAL" ||
+                              (policy != null && pool.utilizationBps > policy.maxUtilizationBps)
                                 ? "text-[#c41e3a]"
-                                : pool.utilizationBps >= 8500
+                                : pool.severity === "WARNING" || pool.utilizationBps >= 8500
                                   ? "text-[#92400e]"
                                   : "text-[#1d1d1f]"
                             }`}
@@ -1404,6 +1573,15 @@ export default function SentinelYieldConsole() {
                           </td>
                           <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-[#1e7e48]">
                             {(pool.apyBps / 100).toFixed(2)}%
+                          </td>
+                          <td className="py-3.5 px-3 text-right tabular-nums">
+                            {(pool.walletBalance ?? 0) > 0 ? (
+                              <span className="font-medium text-[#0071e3]">
+                                {formatWalletBal(pool.walletBalance)} {pool.symbol}
+                              </span>
+                            ) : (
+                              <span className="text-[#6e6e73]">0</span>
+                            )}
                           </td>
                           <td className="py-3.5 px-3 text-right tabular-nums">
                             {pool.userStaked > 0 ? (
@@ -1481,6 +1659,11 @@ export default function SentinelYieldConsole() {
                     <div className="flex items-center justify-between text-[12px] tabular-nums">
                       <span className="text-[#5c5c62]">
                         Cash: {formatCash(pool.availableLiquidity)} {pool.symbol}
+                        {(pool.walletBalance ?? 0) > 0 && (
+                          <span className="text-[#0071e3]">
+                            {" "}· Wallet: {formatWalletBal(pool.walletBalance)}
+                          </span>
+                        )}
                       </span>
                       {pool.userStaked > 0 ? (
                         <button
@@ -1545,6 +1728,7 @@ export default function SentinelYieldConsole() {
             <HederaLedgerPanel
               ledger={ledger}
               pnlSummary={pnlSummary}
+              x402PriceHbar={capabilities?.x402PriceHbar ?? null}
               onRunX402AutoPay={() => void handleX402AutoPay()}
               busyAction={busyAction}
             />

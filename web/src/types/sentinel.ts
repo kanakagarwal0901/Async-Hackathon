@@ -28,6 +28,8 @@ export interface AgentCapabilities {
   hederaX402Ready: boolean;
   realStakerReady: boolean;
   monitorActive: boolean;
+  x402PriceHbar?: number;
+  x402PriceTinybar?: string;
 }
 
 export interface LivePool {
@@ -44,6 +46,7 @@ export interface LivePool {
   isFrozen: boolean;
   stakeSupported: boolean;
   userStaked: number;
+  walletBalance?: number;
   availableLiquidity: number;
   totalAssets: number;
   utilizationBps: number;
@@ -127,11 +130,11 @@ export interface GuardrailTrace {
 }
 
 export const GUARD_LABELS: Record<TriggeredGuardId, string> = {
-  TIER_1_FAST_VELOCITY: "Sudden 2m drop (Tier 1)",
-  TIER_2_SUSTAINED_DRAIN: "Steady 10m drain (Tier 2)",
-  TIER_3_HARD_CATASTROPHE: "Major 50% crash (Tier 3)",
-  GUARD_4_LIQUIDITY_CRUNCH: "Cash crunch / >92% full",
-  GUARD_5_ORACLE_DEVIATION: "Price feed mismatch",
-  RESERVE_FROZEN_OR_INACTIVE: "Vault frozen / paused",
-  BLACKLISTED: "Blocked for safety",
+  TIER_1_FAST_VELOCITY: "Sudden Drop (Tier 1)",
+  TIER_2_SUSTAINED_DRAIN: "Steady Drain (Tier 2)",
+  TIER_3_HARD_CATASTROPHE: "Major Crash (Tier 3)",
+  GUARD_4_LIQUIDITY_CRUNCH: "Liquidity Crunch (Guard 4)",
+  GUARD_5_ORACLE_DEVIATION: "Price Feed Mismatch (Guard 5)",
+  RESERVE_FROZEN_OR_INACTIVE: "Vault Frozen / Paused",
+  BLACKLISTED: "Blocked for Safety",
 };

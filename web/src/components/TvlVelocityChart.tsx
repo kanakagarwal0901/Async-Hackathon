@@ -7,6 +7,7 @@ import { GUARD_LABELS, type LivePool } from "@/types/sentinel";
 interface TopVaultsPreviewProps {
   pools: LivePool[];
   loading: boolean;
+  maxUtilPct?: number | null;
   onStakePool: (poolId: string) => void;
   onWithdrawPool: (poolId: string) => void;
   onSeeAll: () => void;
@@ -18,12 +19,21 @@ function formatCash(num: number): string {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   if (num >= 1) return num.toFixed(2);
+  if (num > 0) return num.toFixed(4);
   return "0";
+}
+
+function formatWalletBal(num: number | undefined): string {
+  if (num == null || !Number.isFinite(num) || num <= 0) return "0";
+  if (num >= 1_000) return num.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  if (num >= 1) return num.toFixed(2);
+  return num.toFixed(4);
 }
 
 export function TvlVelocityChart({
   pools,
   loading,
+  maxUtilPct = null,
   onStakePool,
   onWithdrawPool,
   onSeeAll,
@@ -116,14 +126,19 @@ export function TvlVelocityChart({
                   <span>
                     Cash available: <strong className="text-[#1d1d1f]">{formatCash(pool.availableLiquidity)} {pool.symbol}</strong>
                   </span>
+                  {(pool.walletBalance ?? 0) > 0 && (
+                    <span className="text-[#0071e3]">
+                      In wallet: <strong>{formatWalletBal(pool.walletBalance)} {pool.symbol}</strong>
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-2">
                     <span>How full:</span>
                     <span className="w-16 h-1.5 rounded-full bg-[#e8e8ed] overflow-hidden inline-block">
                       <span
                         className={`block h-full ${
-                          fullnessPct > 92
+                          fullnessPct > (maxUtilPct ?? 100) || isRisky
                             ? "bg-[#c41e3a]"
-                            : fullnessPct >= 85
+                            : isWarning || fullnessPct >= 85
                               ? "bg-[#92400e]"
                               : "bg-[#0071e3]"
                         }`}

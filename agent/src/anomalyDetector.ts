@@ -13,6 +13,7 @@ export interface PoolSnapshot {
   stakeSupported?: boolean;
   stakerAddress?: string | null;
   userStaked?: number;
+  walletBalance?: number;
   timestampMs: number;
   blockNumber?: number;
   availableLiquidity: number; // idle liquid cash in human token units

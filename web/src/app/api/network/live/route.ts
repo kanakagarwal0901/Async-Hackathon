@@ -61,6 +61,7 @@ export interface LiveDiscoveredPool {
   isFrozen: boolean;
   stakeSupported: boolean;
   userStaked: number;
+  walletBalance: number;
   availableLiquidity: number;
   totalAssets: number;
   utilizationBps: number;
@@ -216,7 +217,7 @@ export async function GET(req: NextRequest) {
           const isActive = cfg[8];
           const isFrozen = cfg[9];
           const aTokenAddress = addrs[0];
-          const [cashRaw, userStakedRaw] = await Promise.all([
+          const [cashRaw, userStakedRaw, walletTokenRaw] = await Promise.all([
             sepoliaClient.readContract({
               address: r.tokenAddress,
               abi: ERC20_ABI,
@@ -226,6 +227,14 @@ export async function GET(req: NextRequest) {
             sepoliaAccount
               ? sepoliaClient.readContract({
                   address: aTokenAddress,
+                  abi: ERC20_ABI,
+                  functionName: "balanceOf",
+                  args: [sepoliaAccount],
+                })
+              : Promise.resolve(0n),
+            sepoliaAccount
+              ? sepoliaClient.readContract({
+                  address: r.tokenAddress,
                   abi: ERC20_ABI,
                   functionName: "balanceOf",
                   args: [sepoliaAccount],
@@ -251,6 +260,7 @@ export async function GET(req: NextRequest) {
             isFrozen,
             stakeSupported: isActive && !isFrozen,
             userStaked: Number(formatUnits(userStakedRaw, decimals)),
+            walletBalance: Number(formatUnits(walletTokenRaw, decimals)),
             availableLiquidity: Number(formatUnits(cashRaw, decimals)),
             totalAssets: Number(formatUnits(totalRaw, decimals)),
             utilizationBps,
@@ -295,12 +305,22 @@ export async function GET(req: NextRequest) {
             })
           : Promise.resolve(0n),
       ]);
-      const supplyRate = await sepoliaClient.readContract({
-        address: COMPOUND_CUSDC_COMET,
-        abi: COMPOUND_ABI,
-        functionName: "getSupplyRate",
-        args: [utilRaw],
-      });
+      const [supplyRate, walletBaseRaw] = await Promise.all([
+        sepoliaClient.readContract({
+          address: COMPOUND_CUSDC_COMET,
+          abi: COMPOUND_ABI,
+          functionName: "getSupplyRate",
+          args: [utilRaw],
+        }),
+        sepoliaAccount
+          ? sepoliaClient.readContract({
+              address: baseToken,
+              abi: ERC20_ABI,
+              functionName: "balanceOf",
+              args: [sepoliaAccount],
+            })
+          : Promise.resolve(0n),
+      ]);
       const decimals = Number(dec);
       const totalAssets = Number(formatUnits(totalSupRaw, decimals));
       const totalBorrowed = Number(formatUnits(totalBorRaw, decimals));
@@ -322,6 +342,7 @@ export async function GET(req: NextRequest) {
           isFrozen: false,
           stakeSupported: false,
           userStaked: Number(formatUnits(userBalRaw, decimals)),
+          walletBalance: Number(formatUnits(walletBaseRaw, decimals)),
           availableLiquidity,
           totalAssets,
           utilizationBps,
@@ -371,6 +392,7 @@ export async function GET(req: NextRequest) {
             isFrozen: cfg[9],
             stakeSupported: false,
             userStaked: 0,
+            walletBalance: 0,
             availableLiquidity: Number(formatUnits(availRaw, decimals)),
             totalAssets: Number(formatUnits(totalRaw, decimals)),
             utilizationBps,
