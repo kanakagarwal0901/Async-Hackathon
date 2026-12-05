@@ -594,13 +594,21 @@ export default function SentinelYieldConsole() {
         etherscanUrl: data.stakeResult.etherscanUrl,
         hashscanUrl: data.audit?.hashscanUrl,
       });
-    } catch {
-      setActionBanner({
-        tone: "info",
-        title: "Local Guardian Server Needed for Live Deposits",
-        detail:
-          "You are viewing live blockchain rates. To send real deposits, start the local agent server on port 4020 (or connect your wallet once the agent is running).",
-      });
+    } catch (err) {
+      if (connectedWallet) {
+        setActionBanner({
+          tone: "error",
+          title: "Wallet Transaction Failed",
+          detail: err instanceof Error ? err.message : "Transaction cancelled or reverted.",
+        });
+      } else {
+        setActionBanner({
+          tone: "info",
+          title: "Local Guardian Server Needed for Live Deposits",
+          detail:
+            "You are viewing live blockchain rates. To send real deposits, start the local agent server on port 4020 (or connect your wallet once the agent is running).",
+        });
+      }
     } finally {
       setBusyAction(null);
     }
