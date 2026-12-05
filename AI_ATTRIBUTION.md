@@ -18,13 +18,15 @@ Per **ETHGlobal Agentic Markets** rules on **Use of AI Tools**:
 | `contracts/contracts/MockUSDC.sol` | Testnet 6-decimal stablecoin | Human-directed, AI-scaffolded | OpenZeppelin `ERC20` + testnet faucet |
 | `contracts/contracts/GuardedYieldPool.sol` | Share-based yield & emergency rescue pool | Human-directed, AI-scaffolded | Includes `emergencyWithdraw()` & demo drain hook |
 | `contracts/scripts/deploy-pools.ts` | Sepolia pool deployment script | Human-directed, AI-scaffolded | Deploys `MockUSDC`, `PoolA`, `PoolB` |
-| `contracts/scripts/setup-bloxchain.ts` | ParticleCS Bloxchain setup & verification | Human-directed, AI-scaffolded | Uses official `@bloxchain/contracts` + `@bloxchain/sdk` |
+| `contracts/scripts/setup-bloxchain.mts` | ParticleCS Bloxchain setup & verification | Human-directed, AI-scaffolded | Uses official `@bloxchain/contracts` + `@bloxchain/sdk` |
 | `contracts/test/GuardedYieldPool.test.ts` | Hardhat pool & rescue tests | Human-directed, AI-drafted | Verified via `npx hardhat test` |
 | `agent/src/anomalyDetector.ts` | 10-min sliding-window anomaly engine | Human-designed policy, AI-implemented | Enforces `>=50%` TVL drop & risk-adjusted APY weights |
 | `agent/src/ensService.ts` | Sepolia ENSv2 live resolver | Human-directed, AI-scaffolded | Queries `UniversalResolverV2` (`0xeEeE...EeEe`) |
 | `agent/src/hederaService.ts` | Hedera Testnet HCS & x402 P&L ledger | Human-directed, AI-scaffolded | Uses `@hiero-ledger/sdk` & Mirror Node |
 | `agent/src/bonzoService.ts` | Live Bonzo Finance Testnet market reader | Human-directed, AI-scaffolded | Queries `0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024` |
-| `agent/src/server.ts` | Express API + HTTP 402 endpoint | Human-directed, AI-scaffolded | Exposes `/api/x402/protect`, `/api/simulate/drain` |
+| `agent/src/bloxchainExecutor.ts` | Live Sepolia Bloxchain pool & guardrail executor | Human-directed, AI-scaffolded | Uses `@bloxchain/sdk` `GuardController` + `MetaTransactionSigner` |
+| `agent/src/x402Hedera.ts` | Live Hedera x402 server/facilitator/client engine | Human-directed, AI-scaffolded | Uses `@x402/core` + `@x402/hedera` `ExactHederaScheme` |
+| `agent/src/server.ts` | Express API + HTTP 402 endpoint | Human-directed, AI-scaffolded | Exposes `/api/x402/*`, `/api/bloxchain/*`, `/api/simulate/drain` |
 | `agent/test/anomalyDetector.test.ts` | Node unit tests for anomaly detector | Human-directed, AI-drafted | Verified via `npm test` |
 | `web/src/app/**`, `web/tailwind.config.ts` | Next.js live dashboard, Apple-style tokens & API routes | Human-directed, AI-scaffolded | Live Sepolia ENSv2, Hedera & Bonzo Testnet reads |
 | `web/src/components/**`, `web/src/types/sentinel.ts` | Modular Apple-style nav, TVL velocity chart, ENSv2/Bloxchain panels, Hedera ledger & product tour | Human-directed, AI-scaffolded | Verified with `next build` & browser inspection (`0 FAIL, 0 WARN`) |

@@ -2,6 +2,7 @@
   "name": "sentinelyield-agent",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "Autonomous yield optimizer, 50%-in-10m anomaly detector, Hedera x402 server/client & HCS logger",
   "scripts": {
     "dev": "tsx watch src/server.ts",

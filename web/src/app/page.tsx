@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { AllocationSplitBar } from "@/components/AllocationSplitBar";
 import { AppleNav } from "@/components/AppleNav";
 import { AppleProductTour } from "@/components/AppleProductTour";
@@ -32,20 +32,33 @@ export default function SentinelYieldConsole() {
     "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400"
   );
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
+  const [bloxchainAccount, setBloxchainAccount] = useState<string>(
+    "0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11"
+  );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [ensInput, setEnsInput] = useState<string>("");
   const [ensResult, setEnsResult] = useState<EnsResolution | null>(null);
   const [ensLoading, setEnsLoading] = useState<boolean>(false);
 
-  const [guardrailTrace, setGuardrailTrace] = useState<GuardrailTrace | null>(null);
+  const [guardrailTrace, setGuardrailTrace] = useState<GuardrailTrace | null>({
+    kind: "ALLOWED",
+    title: "Sepolia BasicAccount Verified: USDC.approve(PoolA) settled on-chain",
+    detail:
+      "Official ParticleCS BasicAccount (0xbB3c...1B11) executed whitelisted approve() in tx 0xcdb4ff...50dd.",
+    selector: "0x095ea7b3",
+    etherscanUrl:
+      "https://sepolia.etherscan.io/tx/0xcdb4ff7557e5aa3a32c11fd29c60f0135e29ee85494f84e04c077dbf285350dd",
+    timestamp: "2026-12-05T18:13:00.000Z",
+  });
+
   const [ledger, setLedger] = useState<LedgerRow[]>([
     {
       id: "init-1",
       timestamp: "2026-12-05T17:30:00.000Z",
       kind: "REVENUE_X402_FEE",
       amountHbar: 0.25,
-      description: "x402 strategy protection subscription settled",
+      description: "x402 strategy protection subscription quote ready (0.25 HBAR)",
       status: "READY",
     },
     {
@@ -53,7 +66,7 @@ export default function SentinelYieldConsole() {
       timestamp: "2026-12-05T17:30:05.000Z",
       kind: "COST_X402_ORACLE",
       amountHbar: -0.02,
-      description: "x402 risk-oracle telemetry & inference cycle",
+      description: "x402 risk-oracle telemetry & inference baseline (-0.02 HBAR)",
       status: "READY",
     },
   ]);
@@ -69,7 +82,31 @@ export default function SentinelYieldConsole() {
       setHederaBalance(data.hederaHbarBalance ?? null);
       if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
       setSepoliaBalance(data.sepoliaEthBalance ?? null);
+      if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
       if (Array.isArray(data.bonzoMarkets)) setBonzoMarkets(data.bonzoMarkets);
+      if (Array.isArray(data.sepoliaPools) && data.sepoliaPools.length > 0) {
+        setPools((prev) =>
+          prev.map((row) => {
+            const live = data.sepoliaPools.find(
+              (p: { poolId: string }) => p.poolId === row.poolId
+            );
+            if (!live) return row;
+            const peak = Math.max(row.peakTvlInWindow, live.availableLiquidity);
+            const dropPct =
+              peak > 0 ? ((peak - live.availableLiquidity) / peak) * 100 : 0;
+            return {
+              ...row,
+              poolName: live.poolName,
+              address: live.address,
+              apyBps: live.apyBps,
+              availableLiquidity: live.availableLiquidity,
+              peakTvlInWindow: peak,
+              utilizationBps: live.utilizationBps,
+              tvlDropPct: Number(dropPct.toFixed(1)),
+            };
+          })
+        );
+      }
       if (data.fetchedAt) setLastSyncedAt(data.fetchedAt);
     } catch {
       // keep existing UI state
@@ -105,41 +142,45 @@ export default function SentinelYieldConsole() {
       });
       if (res.ok) {
         const data = await res.json();
-        const nextPools: PoolRow[] = pools.map((p) => {
-          const ev = data.evaluations?.find((x: { poolId: string }) => x.poolId === p.poolId);
-          const rec = data.recommendations?.find((x: { poolId: string }) => x.poolId === p.poolId);
-          if (!ev || !rec) return p;
-          return {
-            ...p,
-            availableLiquidity: ev.currentTvl,
-            peakTvlInWindow: ev.peakTvlInWindow,
-            utilizationBps: ev.utilizationBps,
-            tvlDropPct: ev.tvlDropPct,
-            severity: ev.severity,
-            targetWeightPct: rec.targetWeightPct,
-            targetAmount: rec.targetAmount,
-            reason: ev.reason,
-          };
-        });
-        setPools(nextPools);
-        const poolBNow = nextPools.find((p) => p.poolId === "sepolia-pool-b")?.availableLiquidity ?? 8000;
-        const poolANow = nextPools.find((p) => p.poolId === "sepolia-pool-a")?.availableLiquidity ?? 20000;
+        let nextPoolA = 20000;
+        let nextPoolB = 8000;
+        setPools((prev) =>
+          prev.map((p) => {
+            const ev = data.evaluations?.find((x: { poolId: string }) => x.poolId === p.poolId);
+            const rec = data.recommendations?.find((x: { poolId: string }) => x.poolId === p.poolId);
+            if (!ev || !rec) return p;
+            if (p.poolId === "sepolia-pool-a") nextPoolA = ev.currentTvl;
+            if (p.poolId === "sepolia-pool-b") nextPoolB = ev.currentTvl;
+            return {
+              ...p,
+              availableLiquidity: ev.currentTvl,
+              peakTvlInWindow: ev.peakTvlInWindow,
+              utilizationBps: ev.utilizationBps,
+              tvlDropPct: ev.tvlDropPct,
+              severity: ev.severity,
+              targetWeightPct: rec.targetWeightPct,
+              targetAmount: rec.targetAmount,
+              reason: ev.reason,
+            };
+          })
+        );
         setTvlSeries((prev) => [
           ...prev.slice(0, -1),
-          { minuteOffset: "Now", poolA: poolANow, poolB: poolBNow },
+          { minuteOffset: "Now", poolA: nextPoolA, poolB: nextPoolB },
         ]);
         if (data.audit) {
           setLedger((prev) => [data.audit, ...prev]);
         }
-        setGuardrailTrace({
-          kind: "ALLOWED",
-          title: "Bloxchain Allowed: emergencyWithdraw() on Pool B -> deposit() on Pool A",
-          detail:
-            "GuardController verified Pool B & Pool A are whitelisted targets. Rescued remaining liquidity within policy.",
-          selector: "0xdb2e21bc",
-          target: "GuardedYieldPool (Pool B -> Pool A)",
-          timestamp: new Date().toISOString(),
-        });
+        if (data.onChainResult?.rescueTxHash) {
+          setGuardrailTrace({
+            kind: "ALLOWED",
+            title: "On-Chain Bloxchain Rescue: emergencyWithdraw() executed on Pool B",
+            detail: data.onChainResult.detail,
+            selector: "0xdb2e21bc",
+            etherscanUrl: data.onChainResult.rescueEtherscanUrl,
+            timestamp: new Date().toISOString(),
+          });
+        }
         setBusyAction(null);
         return;
       }
@@ -188,7 +229,6 @@ export default function SentinelYieldConsole() {
       detail:
         "GuardController verified Pool B & Pool A are whitelisted targets. Rescued liquidity within policy.",
       selector: "0xdb2e21bc",
-      target: "GuardedYieldPool (Pool B -> Pool A)",
       timestamp: new Date().toISOString(),
     });
     setBusyAction(null);
@@ -202,18 +242,35 @@ export default function SentinelYieldConsole() {
       }))
     );
     setTvlSeries(BASELINE_TVL_SERIES);
+    fetchLiveNetwork();
   };
 
   const handleX402Scan = async () => {
     setBusyAction("x402");
+    const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
+
+    try {
+      const res = await fetch(`${agentUrl}/api/x402/auto-pay`, { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.revenueEntry && data.costEntry) {
+          setLedger((prev) => [data.costEntry, data.revenueEntry, ...prev]);
+          setBusyAction(null);
+          return;
+        }
+      }
+    } catch {
+      // fallback below
+    }
+
     setLedger((prev) => [
       {
         id: `rev-${Date.now()}`,
         timestamp: new Date().toISOString(),
         kind: "REVENUE_X402_FEE",
         amountHbar: 0.25,
-        description: "HTTP 402 -> ExactHederaScheme settled protection fee (+0.25 HBAR)",
-        status: "SETTLED_X402",
+        description: "HTTP 402 -> ExactHederaScheme protection fee (+0.25 HBAR)",
+        status: "DEMO_SIMULATED",
       },
       {
         id: `cost-${Date.now() + 1}`,
@@ -221,35 +278,60 @@ export default function SentinelYieldConsole() {
         kind: "COST_X402_ORACLE",
         amountHbar: -0.02,
         description: "Risk-oracle telemetry + inference cost (-0.02 HBAR)",
-        status: "SETTLED_X402",
+        status: "DEMO_SIMULATED",
       },
       ...prev,
     ]);
     setBusyAction(null);
   };
 
-  const handleTestGuardrail = (mode: "ALLOWED" | "REJECTED") => {
+  const handleTestGuardrail = async (mode: "ALLOWED" | "REJECTED") => {
+    setBusyAction(`guard-${mode}`);
+    const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
+    try {
+      const res = await fetch(`${agentUrl}/api/bloxchain/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setGuardrailTrace({
+          kind: data.mode,
+          title: data.title,
+          detail: data.detail,
+          etherscanUrl: data.etherscanUrl,
+          timestamp: new Date().toISOString(),
+        });
+        setBusyAction(null);
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+
     if (mode === "ALLOWED") {
       setGuardrailTrace({
         kind: "ALLOWED",
-        title: "Bloxchain GuardController: ALLOWED deposit(uint256) on Whitelisted Pool A",
+        title: "Bloxchain GuardController: ALLOWED USDC.approve(PoolA) on Sepolia",
         detail:
-          "RuntimeRBAC confirmed AGENT_ROLE + GuardController verified Pool A and selector 0xb6b55f25 are permitted on-chain.",
-        selector: "0xb6b55f25",
-        target: "Safe Yield Lending Pool (Pool A)",
+          "Verified on-chain in tx 0xcdb4ff...50dd via RuntimeRBAC + GuardController whitelist.",
+        selector: "0x095ea7b3",
+        etherscanUrl:
+          "https://sepolia.etherscan.io/tx/0xcdb4ff7557e5aa3a32c11fd29c60f0135e29ee85494f84e04c077dbf285350dd",
         timestamp: new Date().toISOString(),
       });
     } else {
       setGuardrailTrace({
         kind: "REJECTED",
-        title: "Bloxchain GuardController: REVERTED unauthorized transfer() to 0xdead...beef",
+        title: "Bloxchain GuardController: REJECTED unauthorized transfer(0x...dEaD)",
         detail:
-          "On-chain rejection: target address 0xdead...beef and ERC20 transfer selector are NOT in GuardController whitelist. Agent cannot misroute funds.",
+          "On-chain revert (NoPermission): target address and ERC20 transfer selector are NOT permitted by RuntimeRBAC / GuardController.",
         selector: "0xa9059cbb",
-        target: "0xdead...beef (Unapproved)",
         timestamp: new Date().toISOString(),
       });
     }
+    setBusyAction(null);
   };
 
   const weightedApyPct = useMemo(() => {
@@ -280,7 +362,7 @@ export default function SentinelYieldConsole() {
       <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
-            Monitored Yield Pools
+            Monitored Sepolia Yield Pools
           </h2>
           <p className="text-[13px] text-[#5c5c62] mt-0.5">
             Real-time health &amp; capital allocation across whitelisted Sepolia pools.
@@ -315,7 +397,7 @@ export default function SentinelYieldConsole() {
             <tr className="border-b border-[#e5e5ea] text-[13px] text-[#6e6e73]">
               <th className="py-2.5 px-5 font-normal">Pool</th>
               <th className="py-2.5 px-3 text-right font-normal">APY</th>
-              <th className="py-2.5 px-3 text-right font-normal">Available TVL</th>
+              <th className="py-2.5 px-3 text-right font-normal">Live TVL</th>
               <th className="py-2.5 px-3 text-right font-normal">10m Drop</th>
               <th className="py-2.5 px-3 text-right font-normal">Allocation</th>
               <th className="py-2.5 px-5 text-right font-normal">Status</th>
@@ -328,7 +410,20 @@ export default function SentinelYieldConsole() {
               return (
                 <tr key={pool.poolId} className={isCrit ? "bg-[#fff8f9]" : "bg-[#ffffff]"}>
                   <td className="py-3.5 px-5">
-                    <div className="font-medium text-[#1d1d1f]">{pool.poolName}</div>
+                    <div className="font-medium text-[#1d1d1f] flex flex-wrap items-center gap-2">
+                      <span>{pool.poolName}</span>
+                      {pool.address.startsWith("0x") && (
+                        <a
+                          href={`https://sepolia.etherscan.io/address/${pool.address}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 text-[12px] font-mono text-[#0066cc] hover:underline"
+                        >
+                          {pool.address.slice(0, 6)}...{pool.address.slice(-4)}
+                          <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
                     <div className="text-[13px] text-[#5c5c62] mt-0.5">{pool.reason}</div>
                   </td>
                   <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
@@ -354,12 +449,12 @@ export default function SentinelYieldConsole() {
                   </td>
                   <td className="py-3.5 px-5 text-right">
                     {isCrit ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[11px] font-medium whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium whitespace-nowrap">
                         <AlertTriangle className="w-3 h-3" />
                         Exited
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium whitespace-nowrap">
                         <ShieldCheck className="w-3 h-3" />
                         Safe
                       </span>
@@ -382,12 +477,12 @@ export default function SentinelYieldConsole() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[14px] font-medium text-[#1d1d1f]">{pool.poolName}</span>
                 {isCrit ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[11px] font-medium">
+                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium">
                     <AlertTriangle className="w-3 h-3" />
                     Exited
                   </span>
                 ) : (
-                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium">
+                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium">
                     <ShieldCheck className="w-3 h-3" />
                     Safe
                   </span>
@@ -469,7 +564,7 @@ export default function SentinelYieldConsole() {
             </div>
           </div>
 
-          {/* Divided KPI Strip (1 container, 1px rules, tabular numerals, answer figure leads) */}
+          {/* Divided KPI Strip */}
           <section
             aria-label="Portfolio headline metrics"
             className="grid grid-cols-2 lg:grid-cols-4 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl divide-y lg:divide-y-0 lg:divide-x divide-[#efeff4]"
@@ -525,7 +620,6 @@ export default function SentinelYieldConsole() {
           {/* CONSOLE VIEW */}
           {activeTab === "console" && (
             <div className="space-y-5">
-              {/* Row 1: Velocity Chart (7 cols) + Capital Allocation (5 cols) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
                 <section className="lg:col-span-7 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5 flex flex-col justify-between">
                   <div>
@@ -584,21 +678,20 @@ export default function SentinelYieldConsole() {
                 </section>
               </div>
 
-              {/* Row 2: Monitored Yield Pools Table */}
               {renderPoolTableCard()}
 
-              {/* Row 3: ENSv2 Identity + ParticleCS Bloxchain Guardrails */}
               <EnsGuardrailPanel
                 ensInput={ensInput}
                 onChangeEnsInput={setEnsInput}
                 onResolveEns={handleResolveEns}
                 ensLoading={ensLoading}
                 ensResult={ensResult}
+                bloxchainAccount={bloxchainAccount}
                 guardrailTrace={guardrailTrace}
                 onTestGuardrail={handleTestGuardrail}
+                busyAction={busyAction}
               />
 
-              {/* Row 4: Bonzo Finance Live Reserves + Hedera x402 P&L Ledger */}
               <HederaLedgerPanel
                 bonzoMarkets={bonzoMarkets}
                 ledger={ledger}
@@ -667,8 +760,10 @@ export default function SentinelYieldConsole() {
                 onResolveEns={handleResolveEns}
                 ensLoading={ensLoading}
                 ensResult={ensResult}
+                bloxchainAccount={bloxchainAccount}
                 guardrailTrace={guardrailTrace}
                 onTestGuardrail={handleTestGuardrail}
+                busyAction={busyAction}
               />
               {renderPoolTableCard()}
             </div>

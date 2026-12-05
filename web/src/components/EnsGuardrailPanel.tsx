@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { CheckCircle2, Lock, Search, XCircle } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Lock, Search, XCircle } from "lucide-react";
 import type { EnsResolution, GuardrailTrace } from "@/types/sentinel";
 
 interface EnsGuardrailPanelProps {
@@ -10,8 +10,10 @@ interface EnsGuardrailPanelProps {
   onResolveEns: (e: React.FormEvent) => void;
   ensLoading: boolean;
   ensResult: EnsResolution | null;
+  bloxchainAccount: string;
   guardrailTrace: GuardrailTrace | null;
   onTestGuardrail: (mode: "ALLOWED" | "REJECTED") => void;
+  busyAction: string | null;
   compact?: boolean;
 }
 
@@ -48,8 +50,10 @@ export function EnsGuardrailPanel({
   onResolveEns,
   ensLoading,
   ensResult,
+  bloxchainAccount,
   guardrailTrace,
   onTestGuardrail,
+  busyAction,
   compact = false,
 }: EnsGuardrailPanelProps) {
   return (
@@ -154,13 +158,13 @@ export function EnsGuardrailPanel({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[#6e6e73]">Bloxchain Account</span>
               <code className="font-mono text-[12px] text-[#1d1d1f] truncate max-w-[220px]">
-                {ensResult?.records?.bloxchainAccount ?? "—"}
+                {ensResult?.records?.bloxchainAccount ?? bloxchainAccount}
               </code>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[#6e6e73]">Hedera Account</span>
               <code className="font-mono text-[12px] text-[#1d1d1f]">
-                {ensResult?.records?.hederaAccount ?? "—"}
+                {ensResult?.records?.hederaAccount ?? "0.0.11073932"}
               </code>
             </div>
           </div>
@@ -190,7 +194,15 @@ export function EnsGuardrailPanel({
                 </p>
               </div>
             </div>
-            <span className="text-[13px] text-[#6e6e73] tabular-nums">Chain 11155111</span>
+            <a
+              href={`https://sepolia.etherscan.io/address/${bloxchainAccount}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[12px] text-[#0066cc] hover:underline font-mono"
+            >
+              {bloxchainAccount.slice(0, 6)}...{bloxchainAccount.slice(-4)}
+              <ArrowUpRight className="w-3 h-3" />
+            </a>
           </div>
 
           {/* Desktop Permission Table */}
@@ -261,7 +273,8 @@ export function EnsGuardrailPanel({
             <button
               type="button"
               onClick={() => onTestGuardrail("ALLOWED")}
-              className="h-10 px-4 rounded-full border border-[#1e7e48] text-[#1e7e48] bg-[#ffffff] hover:bg-[#eaf7ef] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+              disabled={busyAction !== null}
+              className="h-10 px-4 rounded-full border border-[#1e7e48] text-[#1e7e48] bg-[#ffffff] hover:bg-[#eaf7ef] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4" />
               Test Allowed Pool Tx
@@ -269,7 +282,8 @@ export function EnsGuardrailPanel({
             <button
               type="button"
               onClick={() => onTestGuardrail("REJECTED")}
-              className="h-10 px-4 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+              disabled={busyAction !== null}
+              className="h-10 px-4 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[13px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
             >
               <XCircle className="w-4 h-4" />
               Test Rejected Rogue Tx
@@ -287,18 +301,30 @@ export function EnsGuardrailPanel({
               <div className="font-semibold">{guardrailTrace.title}</div>
               <p className="text-[13px] opacity-90">{guardrailTrace.detail}</p>
               <div className="pt-1 flex flex-wrap items-center gap-4 text-[12px] opacity-90">
-                <span>
-                  Selector: <code className="font-mono">{guardrailTrace.selector}</code>
-                </span>
-                <span>Target: {guardrailTrace.target}</span>
+                {guardrailTrace.selector && (
+                  <span>
+                    Selector: <code className="font-mono">{guardrailTrace.selector}</code>
+                  </span>
+                )}
+                {guardrailTrace.etherscanUrl && (
+                  <a
+                    href={guardrailTrace.etherscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 underline font-medium"
+                  >
+                    View on Sepolia Etherscan
+                    <ArrowUpRight className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             </div>
           ) : (
             <div className="p-3.5 rounded-lg bg-[#f5f5f7] border border-[#efeff4] text-[13px] text-[#5c5c62] space-y-1">
               <div className="font-medium text-[#1d1d1f]">On-chain verification trace</div>
               <p>
-                Run an allowed pool action or rogue transfer check above to inspect the GuardController
-                calldata verdict.
+                Run an allowed pool action or rogue transfer check above to inspect the
+                GuardController calldata verdict.
               </p>
             </div>
           )}

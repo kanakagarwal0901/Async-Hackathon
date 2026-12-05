@@ -54,8 +54,9 @@ export interface GuardrailTrace {
   kind: "ALLOWED" | "REJECTED";
   title: string;
   detail: string;
-  selector: string;
-  target: string;
+  selector?: string;
+  target?: string;
+  etherscanUrl?: string;
   timestamp: string;
 }
 
@@ -68,13 +69,13 @@ export interface TvlPoint {
 export const INITIAL_POOLS: PoolRow[] = [
   {
     poolId: "sepolia-pool-a",
-    poolName: "Safe Yield Lending Pool (Pool A)",
+    poolName: "Aave-Style Safe Yield Pool (Pool A)",
     chain: "Sepolia",
-    address: "Whitelisted via Bloxchain",
+    address: "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5",
     apyBps: 680,
     availableLiquidity: 20000,
     peakTvlInWindow: 20000,
-    utilizationBps: 3200,
+    utilizationBps: 0,
     tvlDropPct: 0,
     severity: "SAFE",
     targetWeightPct: 31.9,
@@ -85,11 +86,11 @@ export const INITIAL_POOLS: PoolRow[] = [
     poolId: "sepolia-pool-b",
     poolName: "High-Yield Variable Pool (Pool B)",
     chain: "Sepolia",
-    address: "Whitelisted via Bloxchain",
+    address: "0xf80a4E31f8fc4819b7B1dAD84A9D5b6255836b95",
     apyBps: 1450,
     availableLiquidity: 20000,
     peakTvlInWindow: 20000,
-    utilizationBps: 4500,
+    utilizationBps: 0,
     tvlDropPct: 0,
     severity: "SAFE",
     targetWeightPct: 68.1,
