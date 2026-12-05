@@ -21,10 +21,6 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
-// Sepolia Bloxchain GuardController whitelist proof asset/spender deployed during Bloxchain setup
-const DEFAULT_GUARDRAIL_TOKEN = "0xc10055138Cd1C1B3eF917Cef9B62814e2Aff4798" as Address;
-const DEFAULT_GUARDRAIL_SPENDER = "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5" as Address;
-
 export interface GuardrailExecutionResult {
   mode: "ALLOWED" | "REJECTED";
   onChain: boolean;
@@ -36,14 +32,13 @@ export interface GuardrailExecutionResult {
 
 /**
  * Executes ParticleCS Bloxchain GuardController proofs (ALLOWED vs REJECTED) on Sepolia.
+ * Discovers whitelisted targets directly on-chain from GuardController.getFunctionWhitelistTargets().
  */
 export class BloxchainPoolExecutor {
   private rpcUrl: string;
   private ownerKey: Hex | null;
   private broadcasterKey: Hex | null;
   private governedAddress: Address | null;
-  private guardrailToken: Address;
-  private guardrailSpender: Address;
 
   constructor() {
     this.rpcUrl =
@@ -64,10 +59,6 @@ export class BloxchainPoolExecutor {
     }
 
     this.governedAddress = (process.env.BLOXCHAIN_GOVERNED_ACCOUNT?.trim() as Address) || null;
-    this.guardrailToken =
-      (process.env.GUARDRAIL_TEST_TOKEN?.trim() as Address) || DEFAULT_GUARDRAIL_TOKEN;
-    this.guardrailSpender =
-      (process.env.GUARDRAIL_TEST_SPENDER?.trim() as Address) || DEFAULT_GUARDRAIL_SPENDER;
   }
 
   public isConfigured(): boolean {
@@ -107,6 +98,43 @@ export class BloxchainPoolExecutor {
       ownerWallet,
       broadcasterWallet,
     };
+  }
+
+  private async discoverGuardrailTargetsOnChain(): Promise<{
+    tokenTarget: Address;
+    spenderTarget: Address;
+  }> {
+    const { ownerAccount, publicClient, ownerWallet } = this.getClients();
+    const guard = new GuardController(
+      publicClient,
+      ownerWallet,
+      this.governedAddress!,
+      sepolia,
+      ownerAccount.address
+    );
+
+    const [approveTargets, depositTargets] = await Promise.all([
+      guard.getFunctionWhitelistTargets(
+        toFunctionSelector("approve(address,uint256)"),
+        ownerAccount.address
+      ),
+      guard.getFunctionWhitelistTargets(
+        toFunctionSelector("deposit(uint256)"),
+        ownerAccount.address
+      ),
+    ]);
+
+    const tokenTarget =
+      (process.env.GUARDRAIL_TEST_TOKEN?.trim() as Address) || approveTargets[0];
+    const spenderTarget =
+      (process.env.GUARDRAIL_TEST_SPENDER?.trim() as Address) || depositTargets[0];
+
+    if (!tokenTarget || !spenderTarget) {
+      throw new Error(
+        `No whitelisted approve()/deposit() targets found on-chain on BasicAccount ${this.governedAddress}. Run contracts/scripts/setup-bloxchain.mts first.`
+      );
+    }
+    return { tokenTarget, spenderTarget };
   }
 
   private async executeGuardedMetaTx(params: {
@@ -174,13 +202,15 @@ export class BloxchainPoolExecutor {
       );
     }
 
+    const { tokenTarget, spenderTarget } = await this.discoverGuardrailTargetsOnChain();
+
     if (mode === "ALLOWED") {
       const encodedArgs = encodeAbiParameters(
         [{ type: "address" }, { type: "uint256" }],
-        [this.guardrailSpender, parseUnits("1000", 6)]
+        [spenderTarget, parseUnits("1000", 6)]
       );
       const txHash = await this.executeGuardedMetaTx({
-        target: this.guardrailToken,
+        target: tokenTarget,
         operationName: "USDC_APPROVE",
         functionSignature: "approve(address,uint256)",
         encodedArgs,
@@ -190,8 +220,8 @@ export class BloxchainPoolExecutor {
         onChain: true,
         txHash,
         etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
-        title: "On-Chain Bloxchain ALLOWED: approve() on whitelisted target settled on Sepolia",
-        detail: `GuardController & RuntimeRBAC verified whitelisted selector & executed tx ${txHash}.`,
+        title: `On-Chain Bloxchain ALLOWED: approve(${spenderTarget.slice(0, 6)}...${spenderTarget.slice(-4)}) settled on Sepolia`,
+        detail: `GuardController discovered whitelisted target ${tokenTarget} on-chain and executed tx ${txHash}.`,
       };
     }
 
@@ -202,7 +232,7 @@ export class BloxchainPoolExecutor {
     );
     try {
       const txHash = await this.executeGuardedMetaTx({
-        target: this.guardrailToken,
+        target: tokenTarget,
         operationName: "ROGUE_TRANSFER",
         functionSignature: "transfer(address,uint256)",
         encodedArgs,

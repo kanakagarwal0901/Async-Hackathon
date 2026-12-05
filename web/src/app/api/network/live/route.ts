@@ -120,8 +120,11 @@ export async function GET(req: NextRequest) {
       ? (process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT as `0x${string}`)
       : null;
 
-  const ensName = process.env.NEXT_PUBLIC_AGENT_ENS_NAME?.trim() || "sentinelyield.eth";
-  if (!sepoliaAccount || !hederaAccount || !bloxchainAccount) {
+  const ensName =
+    req.nextUrl.searchParams.get("ens")?.trim() ||
+    process.env.NEXT_PUBLIC_AGENT_ENS_NAME?.trim() ||
+    "";
+  if (ensName && (!sepoliaAccount || !hederaAccount || !bloxchainAccount)) {
     try {
       const normalized = normalize(ensName);
       const [ensAddr, ensHedera, ensBloxchain] = await Promise.all([
