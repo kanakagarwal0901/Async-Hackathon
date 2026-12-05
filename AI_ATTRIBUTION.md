@@ -23,16 +23,14 @@ Per **ETHGlobal Agentic Markets** rules on **Use of AI Tools**:
 | `contracts/scripts/setup-ensv2.mts` | Sepolia ENSv2 registration & record binding | Human-directed, AI-scaffolded | Commit-reveal registration on ENSv2 `ETHRegistrar` |
 | `contracts/test/GuardedYieldPool.test.ts` | Hardhat pool & rescue tests | Human-directed, AI-drafted | Verified via `npx hardhat test` |
 | `agent/scripts/setup-hedera.ts` | Hedera HCS topic & counterparty setup | Human-directed, AI-scaffolded | Provisions live HCS topic & `x402` client account |
-| `agent/src/anomalyDetector.ts` | 10-min sliding-window anomaly engine | Human-designed policy, AI-implemented | Enforces `>=50%` TVL drop, `>=95%` util & freeze guards |
-| `agent/src/poolDiscovery.ts` | Multi-protocol on-chain pool discovery | Human-directed, AI-scaffolded | Zero fixed `.env` pools; queries Aave V3, Compound V3, Bonzo |
-| `agent/src/realStaker.ts` | Real on-chain Aave V3 supply & withdraw | Human-directed, AI-scaffolded | Broadcasts `Pool.supply()` & `Pool.withdraw()` on Sepolia |
-| `agent/src/poolMonitor.ts` | Continuous live pool anomaly monitor | Human-directed, AI-scaffolded | Polls RPCs every 25s & auto-exits staked anomalies |
-| `agent/src/ensService.ts` | Sepolia ENSv2 live resolver | Human-directed, AI-scaffolded | Queries `UniversalResolverV2` (`0xeEeE...EeEe`) |
+| `agent/src/anomalyDetector.ts` | 5-tier sliding-window anomaly engine | Human-designed policy, AI-implemented | Enforces Tiers 1–3 TVL/velocity + Guards 4–5 liquidity/oracle & blacklisting |
+| `agent/src/poolDiscovery.ts` | Multi-protocol on-chain pool discovery | Human-directed, AI-scaffolded | Zero fixed `.env` pools; queries Aave V3, Compound V3, Bonzo & `AaveOracle` |
+| `agent/src/realStaker.ts` | Real on-chain Aave V3 supply, withdraw & caller prep | Human-directed, AI-scaffolded | Supports both MetaMask EIP-1193 callers and delegated auto-exit rescue |
+| `agent/src/poolMonitor.ts` | Continuous live pool anomaly monitor | Human-directed, AI-scaffolded | Polls RPCs every 25s & auto-exits staked anomalies with HCS critical alerts |
+| `agent/src/ensService.ts` | Sepolia ENSv2 live resolver | Human-directed, AI-scaffolded | Queries `UniversalResolverV2` (`0xeEeE...EeEe`) with batched RPC calls |
 | `agent/src/hederaService.ts` | Hedera Testnet HCS & x402 P&L ledger | Human-directed, AI-scaffolded | Uses `@hiero-ledger/sdk` & Mirror Node |
-| `agent/src/bonzoService.ts` | Live Bonzo Finance Testnet market reader | Human-directed, AI-scaffolded | Queries `0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024` |
-| `agent/src/bloxchainExecutor.ts` | Live Sepolia Bloxchain guardrail executor | Human-directed, AI-scaffolded | Uses `@bloxchain/sdk` `GuardController` + `MetaTransactionSigner` |
+| `agent/src/bloxchainExecutor.ts` | Live Sepolia Bloxchain guardrail executor | Human-directed, AI-scaffolded | Discovers whitelisted targets on-chain via `GuardController.getFunctionWhitelistTargets` |
 | `agent/src/x402Hedera.ts` | Live Hedera x402 server/facilitator/client engine | Human-directed, AI-scaffolded | Uses `@x402/core` + `@x402/hedera` `ExactHederaScheme` |
 | `agent/src/server.ts` | Express API + HTTP 402 + auto-monitor server | Human-directed, AI-scaffolded | Exposes `/api/pools/discover`, `/api/stake/*`, `/api/monitor/*`, `/api/x402/*` |
-| `agent/test/anomalyDetector.test.ts` | Node unit tests for anomaly detector | Human-directed, AI-drafted | Verified via `npm test` |
-| `web/src/app/**`, `web/tailwind.config.ts` | Next.js live dashboard & multi-protocol API routes | Human-directed, AI-scaffolded | Zero fixed `.env` pools; live Aave V3, Compound V3 & Bonzo discovery, staking & monitoring |
-| `web/src/components/**`, `web/src/types/sentinel.ts` | Modular frontend UI components & TypeScript types | Human-directed, AI-scaffolded | Preserved Apple-style UI tokens & telemetry components |
+| `agent/test/anomalyDetector.test.ts` | Node unit tests for 5-tier anomaly detector | Human-directed, AI-drafted | Verified via `npm test` |
+| `web/src/app/**` | Next.js live dashboard & multi-protocol API routes | Human-directed, AI-scaffolded | Zero hardcoded keys or simulations; MetaMask wallet + live ENSv2/Aave/Compound/Bonzo |

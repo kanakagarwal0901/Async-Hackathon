@@ -65,7 +65,10 @@ export async function GET(req: NextRequest) {
 
   const rpcUrl =
     process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-  const client = createPublicClient({ chain: sepolia, transport: http(rpcUrl) });
+  const client = createPublicClient({
+    chain: sepolia,
+    transport: http(rpcUrl, { batch: { wait: 25 }, timeout: 15_000 }),
+  });
 
   try {
     const normalized = normalize(name);

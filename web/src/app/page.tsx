@@ -171,7 +171,7 @@ export default function SentinelYieldConsole() {
   } | null>(null);
 
   const [ensInput, setEnsInput] = useState<string>(
-    process.env.NEXT_PUBLIC_AGENT_ENS_NAME || "sentinelyield.eth"
+    process.env.NEXT_PUBLIC_AGENT_ENS_NAME || ""
   );
   const [ensResult, setEnsResult] = useState<EnsResolution | null>(null);
   const [ensLoading, setEnsLoading] = useState<boolean>(false);
@@ -698,6 +698,12 @@ export default function SentinelYieldConsole() {
       const res = await fetch(`/api/ens/resolve?name=${encodeURIComponent(ensInput.trim())}`);
       const data = (await res.json()) as EnsResolution;
       setEnsResult(data);
+      if (data.records?.bloxchainAccount) setBloxchainAccount(data.records.bloxchainAccount);
+      if (data.records?.hederaAccount) setHederaAccount(data.records.hederaAccount);
+      if (!connectedWallet && data.resolvedAddress) {
+        setSepoliaAccount(data.resolvedAddress);
+        void syncLivePools(true, data.resolvedAddress);
+      }
     } finally {
       setEnsLoading(false);
     }

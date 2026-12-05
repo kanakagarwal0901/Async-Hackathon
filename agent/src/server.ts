@@ -421,21 +421,24 @@ app.post("/api/x402/protect", async (req, res) => {
     return;
   }
 
-  let txId = typeof req.body?.txId === "string" ? req.body.txId : undefined;
-  let settlementMode: "ONCHAIN_X402" | "DEMO_HEADER" = "DEMO_HEADER";
+  if (!x402Engine.isConfigured()) {
+    res.status(503).json({
+      error: "HEDERA_ACCOUNT_ID and HEDERA_PRIVATE_KEY are required for live x402 verification.",
+    });
+    return;
+  }
 
-  if (x402Engine.isConfigured() && paymentHeader !== "demo") {
-    try {
-      const settled = await x402Engine.verifyAndSettleHeader(paymentHeader, "1000000");
-      txId = settled.transactionId;
-      settlementMode = "ONCHAIN_X402";
-    } catch (err) {
-      res.status(402).json({
-        ...x402Engine.getPaymentRequiredResponse(resourceUrl, "1000000"),
-        error: err instanceof Error ? err.message : "x402 verification failed",
-      });
-      return;
-    }
+  let txId: string;
+  const settlementMode = "ONCHAIN_X402";
+  try {
+    const settled = await x402Engine.verifyAndSettleHeader(paymentHeader, "1000000");
+    txId = settled.transactionId;
+  } catch (err) {
+    res.status(402).json({
+      ...x402Engine.getPaymentRequiredResponse(resourceUrl, "1000000"),
+      error: err instanceof Error ? err.message : "x402 verification failed",
+    });
+    return;
   }
 
   const rev = hedera.recordEconomicEvent({

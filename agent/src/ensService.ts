@@ -34,7 +34,7 @@ export async function resolveAgentEnsOnSepolia(
 ): Promise<ResolvedAgentIdentity> {
   const client = createPublicClient({
     chain: sepolia,
-    transport: http(rpcUrl),
+    transport: http(rpcUrl, { batch: { wait: 25 }, timeout: 15_000 }),
   });
 
   const emptyRecords = {
