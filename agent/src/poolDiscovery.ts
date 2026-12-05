@@ -73,9 +73,10 @@ const ERC20_ABI = parseAbi([
 
 export interface DiscoveryResult {
   discoveredAtMs: number;
+  callerAddress: string | null;
   agentSepoliaAddress: string | null;
   agentSepoliaEthBalance: string | null;
-  agentHederaAccountId: string;
+  agentHederaAccountId: string | null;
   agentHederaHbarBalance: string | null;
   aavePoolAddress: Address | null;
   protocols: Array<{
@@ -201,6 +202,7 @@ async function discoverAaveV3Sepolia(
         isActive,
         isFrozen,
         stakeSupported: isActive && !isFrozen,
+        stakerAddress: agentAddress,
         userStaked,
         timestampMs: now,
         availableLiquidity,
@@ -348,11 +350,14 @@ async function discoverBonzoHederaTestnet(): Promise<PoolSnapshot[]> {
  * Dynamically discovers every deployed yield reserve across Aave V3 Sepolia,
  * Compound V3 Sepolia, and Bonzo Finance Hedera Testnet — with zero hardcoded pool addresses.
  */
-export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
+export async function discoverAllOnChainPools(
+  callerAddress?: Address | null
+): Promise<DiscoveryResult> {
   const sepoliaRpcUrl =
     process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com";
   const agentSepoliaAddress = getAgentSepoliaAddress();
-  const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || "0.0.11073932";
+  const activeWallet = callerAddress || agentSepoliaAddress;
+  const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || null;
 
   const sepoliaClient = createPublicClient({
     chain: sepolia,
@@ -360,13 +365,15 @@ export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
   });
 
   const [aaveRes, compRes, bonzoRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
-    discoverAaveV3Sepolia(sepoliaRpcUrl, agentSepoliaAddress),
-    discoverCompoundV3Sepolia(sepoliaRpcUrl, agentSepoliaAddress),
+    discoverAaveV3Sepolia(sepoliaRpcUrl, activeWallet),
+    discoverCompoundV3Sepolia(sepoliaRpcUrl, activeWallet),
     discoverBonzoHederaTestnet(),
-    agentSepoliaAddress ? sepoliaClient.getBalance({ address: agentSepoliaAddress }) : Promise.resolve(null),
-    fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
-      signal: AbortSignal.timeout(8000),
-    }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null)),
+    activeWallet ? sepoliaClient.getBalance({ address: activeWallet }) : Promise.resolve(null),
+    agentHederaAccountId
+      ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
+          signal: AbortSignal.timeout(8000),
+        }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null))
+      : Promise.resolve(null),
   ]);
 
   const protocols: DiscoveryResult["protocols"] = [];
@@ -446,6 +453,7 @@ export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
 
   return {
     discoveredAtMs: Date.now(),
+    callerAddress: activeWallet,
     agentSepoliaAddress,
     agentSepoliaEthBalance,
     agentHederaAccountId,

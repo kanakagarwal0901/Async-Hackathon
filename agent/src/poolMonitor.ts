@@ -1,3 +1,4 @@
+import { Address } from "viem";
 import { AnomalyEvaluation, PoolAnomalyDetector, PoolSnapshot } from "./anomalyDetector.js";
 import { HederaAgentService } from "./hederaService.js";
 import { DiscoveryResult, discoverAllOnChainPools } from "./poolDiscovery.js";
@@ -36,6 +37,7 @@ export class PoolMonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private monitoredSinceMap = new Map<string, number>();
   private events: MonitorEvent[] = [];
+  private activeCallerAddress: Address | null = null;
 
   constructor(
     detector: PoolAnomalyDetector,
@@ -75,11 +77,22 @@ export class PoolMonitorService {
     return full;
   }
 
+  public setActiveCaller(callerAddress: Address | null): void {
+    this.activeCallerAddress = callerAddress;
+  }
+
+  public getActiveCaller(): Address | null {
+    return this.activeCallerAddress;
+  }
+
   /**
    * Executes one full real-time on-chain discovery + anomaly check across all protocols,
-   * and auto-exits any staked position if an anomaly is triggered on that pool.
+   * and auto-exits any staked position held by the active caller if an anomaly is triggered.
    */
-  public async scanNow(triggerReason = "Manual scan"): Promise<{
+  public async scanNow(
+    triggerReason = "Manual scan",
+    callerAddress?: Address | null
+  ): Promise<{
     discovery: DiscoveryResult;
     evaluations: AnomalyEvaluation[];
     bestPool: ReturnType<PoolAnomalyDetector["selectBestPool"]>;
@@ -87,13 +100,22 @@ export class PoolMonitorService {
     stakedPools: StakedPoolMonitorStatus[];
     autoExits: WithdrawExecutionResult[];
   }> {
-    if (this.isScanning && this.latestDiscovery) {
+    if (callerAddress) {
+      this.activeCallerAddress = callerAddress;
+    }
+    const targetCaller = callerAddress || this.activeCallerAddress;
+
+    if (
+      this.isScanning &&
+      this.latestDiscovery &&
+      (!targetCaller || this.latestDiscovery.callerAddress?.toLowerCase() === targetCaller.toLowerCase())
+    ) {
       return this.getSnapshotState();
     }
 
     this.isScanning = true;
     try {
-      const discovery = await discoverAllOnChainPools();
+      const discovery = await discoverAllOnChainPools(targetCaller);
       const evaluations = discovery.pools.map((p) => this.detector.evaluate(p));
 
       this.latestDiscovery = discovery;
@@ -118,9 +140,10 @@ export class PoolMonitorService {
             message: `Staked pool ${stakedPool.poolName} triggered anomaly guard: ${ev.reason}`,
           });
 
-          if (this.staker.isConfigured()) {
-            const exitRes = await this.staker.withdrawFromPoolOnChain(
+          if (this.staker.isConfigured() && discovery.callerAddress) {
+            const exitRes = await this.staker.rescueDelegatedCallerPosition(
               stakedPool,
+              discovery.callerAddress as Address,
               `Auto emergency exit (${ev.reason})`
             );
             autoExits.push(exitRes);
@@ -164,9 +187,10 @@ export class PoolMonitorService {
   public getSnapshotState(autoExits: WithdrawExecutionResult[] = []) {
     const discovery: DiscoveryResult = this.latestDiscovery ?? {
       discoveredAtMs: Date.now(),
+      callerAddress: this.activeCallerAddress,
       agentSepoliaAddress: null,
       agentSepoliaEthBalance: null,
-      agentHederaAccountId: process.env.HEDERA_ACCOUNT_ID || "0.0.11073932",
+      agentHederaAccountId: process.env.HEDERA_ACCOUNT_ID?.trim() || null,
       agentHederaHbarBalance: null,
       aavePoolAddress: null,
       protocols: [],

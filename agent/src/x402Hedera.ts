@@ -36,7 +36,7 @@ export class HederaX402Engine {
   private facilitator: x402Facilitator | null = null;
 
   constructor() {
-    this.accountId = (process.env.HEDERA_ACCOUNT_ID || "0.0.11073932").trim();
+    this.accountId = (process.env.HEDERA_ACCOUNT_ID || "").trim();
     this.privateKeyStr = (process.env.HEDERA_PRIVATE_KEY || "").trim();
     this.clientAccountId = (process.env.HEDERA_CLIENT_ACCOUNT_ID || this.accountId).trim();
     this.clientPrivateKeyStr = (

@@ -3,11 +3,13 @@ import {
   Hex,
   createPublicClient,
   createWalletClient,
+  encodeFunctionData,
   formatUnits,
   http,
   maxUint256,
   parseAbi,
   parseUnits,
+  toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
@@ -18,6 +20,7 @@ const ERC20_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
+  "function transferFrom(address from, address to, uint256 amount) returns (bool)",
 ]);
 
 const AAVE_FAUCET_ABI = parseAbi([
@@ -46,6 +49,14 @@ export interface StakeExecutionResult {
   supplyTxHash?: Hex;
   etherscanUrl?: string;
   detail: string;
+}
+
+export interface CallerTxRequest {
+  step: "FAUCET" | "APPROVE" | "SUPPLY" | "ENABLE_AUTO_EXIT" | "WITHDRAW";
+  label: string;
+  to: Address;
+  data: Hex;
+  valueHex: Hex;
 }
 
 export interface WithdrawExecutionResult {
@@ -274,6 +285,314 @@ export class RealPoolStaker {
       withdrawTxHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
       detail: `${reason}: Withdrew ${amountHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
+    };
+  }
+
+  public getRelayerAddress(): Address | null {
+    const rawKey = (process.env.SEPOLIA_PRIVATE_KEY || "").trim();
+    if (!rawKey) return null;
+    try {
+      const key = (rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`) as Hex;
+      return privateKeyToAccount(key).address;
+    } catch {
+      return null;
+    }
+  }
+
+  private getPublicClient() {
+    const rpcUrl =
+      process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com";
+    return createPublicClient({ chain: sepolia, transport: http(rpcUrl, { timeout: 20_000 }) });
+  }
+
+  /**
+   * Builds unsigned Sepolia transactions so ANY calling user wallet (MetaMask / EOA)
+   * can mint testnet reserve tokens if short, approve Pool, stake directly, and optionally
+   * grant autonomous emergency-exit allowance to the agent monitor relayer.
+   */
+  public async prepareStakeForCaller(
+    pool: PoolSnapshot,
+    callerAddress: Address,
+    humanAmount = 250,
+    enableAutoExitGuard = true
+  ): Promise<{
+    chainId: number;
+    callerAddress: Address;
+    relayerAddress: Address | null;
+    poolId: string;
+    poolName: string;
+    symbol: string;
+    amountStaked: number;
+    txRequests: CallerTxRequest[];
+  }> {
+    if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
+      throw new Error(
+        `Pool ${pool.poolName} (${pool.protocol ?? pool.chain}) does not support Sepolia direct staking.`
+      );
+    }
+
+    const publicClient = this.getPublicClient();
+    const decimals = pool.decimals ?? 18;
+    const poolAddress = pool.address as Address;
+    const tokenAddress = pool.tokenAddress as Address;
+    const aTokenAddress = pool.aTokenAddress as Address;
+    const relayerAddress = this.getRelayerAddress();
+    const txRequests: CallerTxRequest[] = [];
+
+    if (pool.symbol === "WETH" && humanAmount <= 0.05) {
+      const weiAmount = parseUnits(humanAmount.toString(), 18);
+      txRequests.push({
+        step: "SUPPLY",
+        label: `Deposit ${humanAmount} ETH into ${pool.poolName} for ${callerAddress}`,
+        to: PROTOCOL_REGISTRIES.aaveV3Sepolia.wethGateway,
+        data: encodeFunctionData({
+          abi: WETH_GATEWAY_ABI,
+          functionName: "depositETH",
+          args: [poolAddress, callerAddress, 0],
+        }),
+        valueHex: toHex(weiAmount),
+      });
+    } else {
+      const rawAmount = parseUnits(humanAmount.toString(), decimals);
+      const [walletBal, allowance] = await Promise.all([
+        publicClient.readContract({
+          address: tokenAddress,
+          abi: ERC20_ABI,
+          functionName: "balanceOf",
+          args: [callerAddress],
+        }),
+        publicClient.readContract({
+          address: tokenAddress,
+          abi: ERC20_ABI,
+          functionName: "allowance",
+          args: [callerAddress, poolAddress],
+        }),
+      ]);
+
+      if (walletBal < rawAmount) {
+        const shortfall = rawAmount - walletBal;
+        txRequests.push({
+          step: "FAUCET",
+          label: `Mint testnet ${pool.symbol} from Aave Faucet to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
+          to: PROTOCOL_REGISTRIES.aaveV3Sepolia.faucet,
+          data: encodeFunctionData({
+            abi: AAVE_FAUCET_ABI,
+            functionName: "mint",
+            args: [tokenAddress, callerAddress, shortfall],
+          }),
+          valueHex: "0x0",
+        });
+      }
+
+      if (allowance < rawAmount) {
+        txRequests.push({
+          step: "APPROVE",
+          label: `Approve Aave V3 Pool to spend ${humanAmount} ${pool.symbol}`,
+          to: tokenAddress,
+          data: encodeFunctionData({
+            abi: ERC20_ABI,
+            functionName: "approve",
+            args: [poolAddress, rawAmount],
+          }),
+          valueHex: "0x0",
+        });
+      }
+
+      txRequests.push({
+        step: "SUPPLY",
+        label: `Supply ${humanAmount} ${pool.symbol} to ${pool.poolName} as ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
+        to: poolAddress,
+        data: encodeFunctionData({
+          abi: AAVE_POOL_ABI,
+          functionName: "supply",
+          args: [tokenAddress, rawAmount, callerAddress, 0],
+        }),
+        valueHex: "0x0",
+      });
+    }
+
+    if (enableAutoExitGuard && relayerAddress) {
+      const aAllowance = await publicClient.readContract({
+        address: aTokenAddress,
+        abi: ERC20_ABI,
+        functionName: "allowance",
+        args: [callerAddress, relayerAddress],
+      });
+      if (aAllowance === 0n) {
+        txRequests.push({
+          step: "ENABLE_AUTO_EXIT",
+          label: `Authorize SentinelYield monitor (${relayerAddress.slice(0, 6)}...${relayerAddress.slice(-4)}) for emergency aToken exit`,
+          to: aTokenAddress,
+          data: encodeFunctionData({
+            abi: ERC20_ABI,
+            functionName: "approve",
+            args: [relayerAddress, maxUint256],
+          }),
+          valueHex: "0x0",
+        });
+      }
+    }
+
+    return {
+      chainId: sepolia.id,
+      callerAddress,
+      relayerAddress,
+      poolId: pool.poolId,
+      poolName: pool.poolName,
+      symbol: pool.symbol ?? "TOKEN",
+      amountStaked: humanAmount,
+      txRequests,
+    };
+  }
+
+  /**
+   * Builds an unsigned Sepolia Pool.withdraw() transaction for ANY calling user wallet.
+   */
+  public async prepareWithdrawForCaller(
+    pool: PoolSnapshot,
+    callerAddress: Address
+  ): Promise<{
+    chainId: number;
+    callerAddress: Address;
+    poolId: string;
+    poolName: string;
+    symbol: string;
+    stakedAmount: number;
+    txRequest: CallerTxRequest | null;
+  }> {
+    if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
+      throw new Error(`Withdraw preparation unsupported for ${pool.protocol ?? pool.chain}.`);
+    }
+    const publicClient = this.getPublicClient();
+    const decimals = pool.decimals ?? 18;
+    const bal = await publicClient.readContract({
+      address: pool.aTokenAddress as Address,
+      abi: ERC20_ABI,
+      functionName: "balanceOf",
+      args: [callerAddress],
+    });
+    const stakedAmount = Number(formatUnits(bal, decimals));
+    if (bal === 0n) {
+      return {
+        chainId: sepolia.id,
+        callerAddress,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        symbol: pool.symbol ?? "",
+        stakedAmount: 0,
+        txRequest: null,
+      };
+    }
+
+    return {
+      chainId: sepolia.id,
+      callerAddress,
+      poolId: pool.poolId,
+      poolName: pool.poolName,
+      symbol: pool.symbol ?? "",
+      stakedAmount,
+      txRequest: {
+        step: "WITHDRAW",
+        label: `Withdraw ${stakedAmount.toFixed(4)} ${pool.symbol} from ${pool.poolName} to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
+        to: pool.address as Address,
+        data: encodeFunctionData({
+          abi: AAVE_POOL_ABI,
+          functionName: "withdraw",
+          args: [pool.tokenAddress as Address, maxUint256, callerAddress],
+        }),
+        valueHex: "0x0",
+      },
+    };
+  }
+
+  /**
+   * Autonomous emergency exit for an external caller who approved aToken allowance to the agent relayer.
+   * Pulls aTokens via transferFrom and calls Pool.withdraw(..., to = callerAddress).
+   */
+  public async rescueDelegatedCallerPosition(
+    pool: PoolSnapshot,
+    callerAddress: Address,
+    reason = "Monitor-triggered emergency exit"
+  ): Promise<WithdrawExecutionResult> {
+    if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
+      return {
+        onChain: false,
+        withdrew: false,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        symbol: pool.symbol ?? "",
+        amountWithdrawn: 0,
+        detail: `No delegated withdraw adapter for ${pool.protocol ?? pool.chain}.`,
+      };
+    }
+    const { account, publicClient, walletClient } = this.getSigner();
+    if (callerAddress.toLowerCase() === account.address.toLowerCase()) {
+      return this.withdrawFromPoolOnChain(pool, reason);
+    }
+
+    const decimals = pool.decimals ?? 18;
+    const aToken = pool.aTokenAddress as Address;
+    const [bal, allowance] = await Promise.all([
+      publicClient.readContract({
+        address: aToken,
+        abi: ERC20_ABI,
+        functionName: "balanceOf",
+        args: [callerAddress],
+      }),
+      publicClient.readContract({
+        address: aToken,
+        abi: ERC20_ABI,
+        functionName: "allowance",
+        args: [callerAddress, account.address],
+      }),
+    ]);
+
+    if (bal === 0n || allowance < bal) {
+      return {
+        onChain: true,
+        withdrew: false,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        symbol: pool.symbol ?? "",
+        amountWithdrawn: 0,
+        detail:
+          bal === 0n
+            ? `Caller ${callerAddress} holds 0 staked ${pool.symbol}.`
+            : `Caller ${callerAddress} has not enabled autonomous aToken auto-exit allowance yet; alert emitted for manual MetaMask exit.`,
+      };
+    }
+
+    const transferTx = await walletClient.writeContract({
+      address: aToken,
+      abi: ERC20_ABI,
+      functionName: "transferFrom",
+      args: [callerAddress, account.address, bal],
+      account,
+      chain: sepolia,
+    });
+    await publicClient.waitForTransactionReceipt({ hash: transferTx });
+
+    const amountHuman = Number(formatUnits(bal, decimals));
+    const withdrawTxHash = await walletClient.writeContract({
+      address: pool.address as Address,
+      abi: AAVE_POOL_ABI,
+      functionName: "withdraw",
+      args: [pool.tokenAddress as Address, maxUint256, callerAddress],
+      account,
+      chain: sepolia,
+    });
+    await publicClient.waitForTransactionReceipt({ hash: withdrawTxHash });
+
+    return {
+      onChain: true,
+      withdrew: true,
+      poolId: pool.poolId,
+      poolName: pool.poolName,
+      symbol: pool.symbol ?? "",
+      amountWithdrawn: amountHuman,
+      withdrawTxHash,
+      etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
+      detail: `${reason}: Autonomously rescued ${amountHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} directly back to caller ${callerAddress}.`,
     };
   }
 }

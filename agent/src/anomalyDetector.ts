@@ -11,6 +11,7 @@ export interface PoolSnapshot {
   isActive?: boolean;
   isFrozen?: boolean;
   stakeSupported?: boolean;
+  stakerAddress?: string | null;
   userStaked?: number;
   timestampMs: number;
   availableLiquidity: number; // in human token units

@@ -164,7 +164,7 @@ export function EnsGuardrailPanel({
             <div className="flex items-center justify-between gap-2">
               <span className="text-[#6e6e73]">Hedera Account</span>
               <code className="font-mono text-[12px] text-[#1d1d1f]">
-                {ensResult?.records?.hederaAccount ?? "0.0.11073932"}
+                {ensResult?.records?.hederaAccount ?? "—"}
               </code>
             </div>
           </div>

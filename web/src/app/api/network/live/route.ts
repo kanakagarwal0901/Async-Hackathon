@@ -1,6 +1,9 @@
-import { NextResponse } from "next/server";
-import { createPublicClient, defineChain, formatEther, formatUnits, http, parseAbi } from "viem";
+import { NextRequest, NextResponse } from "next/server";
+import { createPublicClient, defineChain, formatEther, formatUnits, http, isAddress, parseAbi } from "viem";
 import { sepolia } from "viem/chains";
+import { normalize } from "viem/ens";
+
+const ENSV2_UNIVERSAL_RESOLVER = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe" as const;
 
 const hederaTestnet = defineChain({
   id: 296,
@@ -99,30 +102,73 @@ function evaluatePoolHealth(
   };
 }
 
-export async function GET() {
-  const hederaAccount = process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID || "0.0.11073932";
-  const sepoliaAccount =
-    (process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT as `0x${string}`) ||
-    "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400";
+export async function GET(req: NextRequest) {
+  const callerParam = req.nextUrl.searchParams.get("caller")?.trim() || "";
   const sepoliaRpc =
     process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-  const bloxchainAccount =
-    process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || "0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11";
-
   const sepoliaClient = createPublicClient({
     chain: sepolia,
     transport: http(sepoliaRpc, { timeout: 12_000 }),
   });
+
+  // Resolve identity dynamically from ENSv2 on Sepolia if caller or env values are omitted
+  let hederaAccount = process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID?.trim() || null;
+  let bloxchainAccount = process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT?.trim() || null;
+  let sepoliaAccount: `0x${string}` | null = isAddress(callerParam)
+    ? (callerParam as `0x${string}`)
+    : process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT && isAddress(process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT)
+      ? (process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT as `0x${string}`)
+      : null;
+
+  const ensName = process.env.NEXT_PUBLIC_AGENT_ENS_NAME?.trim() || "sentinelyield.eth";
+  if (!sepoliaAccount || !hederaAccount || !bloxchainAccount) {
+    try {
+      const normalized = normalize(ensName);
+      const [ensAddr, ensHedera, ensBloxchain] = await Promise.all([
+        !sepoliaAccount
+          ? sepoliaClient
+              .getEnsAddress({ name: normalized, universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER })
+              .catch(() => null)
+          : Promise.resolve(null),
+        !hederaAccount
+          ? sepoliaClient
+              .getEnsText({
+                name: normalized,
+                key: "agent.hedera_account",
+                universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER,
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+        !bloxchainAccount
+          ? sepoliaClient
+              .getEnsText({
+                name: normalized,
+                key: "agent.bloxchain_account",
+                universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER,
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (!sepoliaAccount && ensAddr) sepoliaAccount = ensAddr;
+      if (!hederaAccount && ensHedera) hederaAccount = ensHedera;
+      if (!bloxchainAccount && ensBloxchain) bloxchainAccount = ensBloxchain;
+    } catch {
+      // non-fatal
+    }
+  }
+
   const hederaClient = createPublicClient({
     chain: hederaTestnet,
     transport: http("https://testnet.hashio.io/api", { timeout: 10_000 }),
   });
 
   const [hedRes, ethBalRes, aaveRes, compRes, bonzoRes] = await Promise.allSettled([
-    fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${hederaAccount}`, {
-      cache: "no-store",
-    }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null)),
-    sepoliaClient.getBalance({ address: sepoliaAccount }),
+    hederaAccount
+      ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${hederaAccount}`, {
+          cache: "no-store",
+        }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null))
+      : Promise.resolve(null),
+    sepoliaAccount ? sepoliaClient.getBalance({ address: sepoliaAccount }) : Promise.resolve(null),
     (async () => {
       const [poolAddr, dpAddr] = await Promise.all([
         sepoliaClient.readContract({
@@ -174,12 +220,14 @@ export async function GET() {
               functionName: "balanceOf",
               args: [aTokenAddress],
             }),
-            sepoliaClient.readContract({
-              address: aTokenAddress,
-              abi: ERC20_ABI,
-              functionName: "balanceOf",
-              args: [sepoliaAccount],
-            }),
+            sepoliaAccount
+              ? sepoliaClient.readContract({
+                  address: aTokenAddress,
+                  abi: ERC20_ABI,
+                  functionName: "balanceOf",
+                  args: [sepoliaAccount],
+                })
+              : Promise.resolve(0n),
           ]);
           const debtRaw = d[3] + d[4];
           const totalRaw = cashRaw + debtRaw;
@@ -235,12 +283,14 @@ export async function GET() {
           abi: COMPOUND_ABI,
           functionName: "baseToken",
         }),
-        sepoliaClient.readContract({
-          address: COMPOUND_CUSDC_COMET,
-          abi: COMPOUND_ABI,
-          functionName: "balanceOf",
-          args: [sepoliaAccount],
-        }),
+        sepoliaAccount
+          ? sepoliaClient.readContract({
+              address: COMPOUND_CUSDC_COMET,
+              abi: COMPOUND_ABI,
+              functionName: "balanceOf",
+              args: [sepoliaAccount],
+            })
+          : Promise.resolve(0n),
       ]);
       const supplyRate = await sepoliaClient.readContract({
         address: COMPOUND_CUSDC_COMET,
@@ -340,7 +390,9 @@ export async function GET() {
       : null;
 
   const sepoliaEthBalance =
-    ethBalRes.status === "fulfilled" ? Number(formatEther(ethBalRes.value)).toFixed(4) : null;
+    ethBalRes.status === "fulfilled" && ethBalRes.value !== null
+      ? Number(formatEther(ethBalRes.value)).toFixed(4)
+      : null;
 
   return NextResponse.json({
     discoveredAtMs: Date.now(),

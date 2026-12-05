@@ -33,7 +33,7 @@ const MIRROR_NODE_BASE = "https://testnet.mirrornode.hedera.com/api/v1";
 
 /**
  * Hedera Testnet service handling:
- * 1. Live Mirror Node account balance queries for 0.0.11073932
+ * 1. Live Mirror Node account balance queries for the configured Hedera account
  * 2. HCS immutable audit trail for deposits, anomalies & emergency withdrawals
  * 3. x402 fee & cost tracking for the "Most Profitable Agent" P&L ledger
  */
@@ -44,13 +44,13 @@ export class HederaAgentService {
   private entries: LedgerEntry[] = [];
 
   constructor() {
-    this.accountIdStr = process.env.HEDERA_ACCOUNT_ID || "0.0.11073932";
-    this.privateKeyStr = process.env.HEDERA_PRIVATE_KEY || "";
-    this.hcsTopicId = process.env.HEDERA_HCS_TOPIC_ID || null;
+    this.accountIdStr = (process.env.HEDERA_ACCOUNT_ID || "").trim();
+    this.privateKeyStr = (process.env.HEDERA_PRIVATE_KEY || "").trim();
+    this.hcsTopicId = process.env.HEDERA_HCS_TOPIC_ID?.trim() || null;
   }
 
   private getClient(): Client | null {
-    if (!this.privateKeyStr) return null;
+    if (!this.privateKeyStr || !this.accountIdStr) return null;
     const trimmed = this.privateKeyStr.trim();
     const client = Client.forTestnet();
     const key =
@@ -66,6 +66,7 @@ export class HederaAgentService {
    * Queries live HBAR balance from the public Hedera Testnet Mirror Node.
    */
   public async fetchLiveBalance(): Promise<string | null> {
+    if (!this.accountIdStr) return null;
     try {
       const res = await fetch(`${MIRROR_NODE_BASE}/accounts/${this.accountIdStr}`);
       if (!res.ok) return null;
