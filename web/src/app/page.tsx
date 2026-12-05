@@ -2,99 +2,45 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
-  Coins,
   Lock,
-  Radio,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  TrendingUp,
-  XCircle,
 } from "lucide-react";
-
-interface LivePool {
-  poolId: string;
-  poolName: string;
-  protocol: string;
-  symbol: string;
-  chain: string;
-  address: string;
-  tokenAddress: string;
-  aTokenAddress?: string;
-  decimals: number;
-  isActive: boolean;
-  isFrozen: boolean;
-  stakeSupported: boolean;
-  userStaked: number;
-  availableLiquidity: number;
-  totalAssets: number;
-  utilizationBps: number;
-  apyBps: number;
-  severity: "SAFE" | "WARNING" | "CRITICAL";
-  riskAdjustedScore: number;
-  reason: string;
-  peakTvlInWindow?: number;
-  tvlDropPct?: number;
-}
-
-interface MonitorEvent {
-  id: string;
-  timestampMs: number;
-  type: "SCAN" | "STAKE" | "WITHDRAW" | "ANOMALY_ALERT" | "AUTO_EMERGENCY_EXIT";
-  poolId?: string;
-  poolName?: string;
-  message: string;
-  txHash?: string;
-  etherscanUrl?: string;
-  hcsSequenceNumber?: string;
-  hcsHashscanUrl?: string;
-}
-
-interface EnsResolution {
-  ensName: string;
-  resolvedAddress: string | null;
-  universalResolver: string;
-  resolvedLive: boolean;
-  error?: string;
-  records?: {
-    agentType: string | null;
-    maxTvlDropPct: number | null;
-    windowSec: number | null;
-    x402Endpoint: string | null;
-    bloxchainAccount: string | null;
-    hederaAccount: string | null;
-    description: string | null;
-  };
-}
-
-interface LedgerRow {
-  id: string;
-  timestamp: string;
-  kind: string;
-  amountHbar: number;
-  description: string;
-  status: string;
-  hashscanUrl?: string;
-}
+import { AppleNav } from "@/components/AppleNav";
+import { AppleProductTour } from "@/components/AppleProductTour";
+import { EnsGuardrailPanel } from "@/components/EnsGuardrailPanel";
+import { HederaLedgerPanel } from "@/components/HederaLedgerPanel";
+import { TvlVelocityChart } from "@/components/TvlVelocityChart";
+import type {
+  EnsResolution,
+  GuardrailTrace,
+  LedgerRow,
+  LivePool,
+  MonitorEvent,
+  PnlSummary,
+  WorkspaceTab,
+} from "@/types/sentinel";
 
 const AGENT_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
+const QUICK_AMOUNTS = ["100", "250", "500", "1000"];
 
-function formatCompact(num: number): string {
+function formatCash(num: number): string {
   if (!Number.isFinite(num)) return "0";
   if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
   if (num >= 1) return num.toFixed(2);
   if (num > 0) return num.toFixed(4);
-  return "0.00";
+  return "0";
 }
 
 export default function SentinelYieldConsole() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [pools, setPools] = useState<LivePool[]>([]);
   const [loadingPools, setLoadingPools] = useState<boolean>(true);
   const [lastUpdatedMs, setLastUpdatedMs] = useState<number | null>(null);
@@ -129,13 +75,7 @@ export default function SentinelYieldConsole() {
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const [guardrailTrace, setGuardrailTrace] = useState<{
-    kind: "ALLOWED" | "REJECTED";
-    title: string;
-    detail: string;
-    etherscanUrl?: string;
-    timestamp: string;
-  } | null>(null);
+  const [guardrailTrace, setGuardrailTrace] = useState<GuardrailTrace | null>(null);
 
   const [ensInput, setEnsInput] = useState<string>(
     process.env.NEXT_PUBLIC_AGENT_ENS_NAME || "sentinelyield.eth"
@@ -144,12 +84,7 @@ export default function SentinelYieldConsole() {
   const [ensLoading, setEnsLoading] = useState<boolean>(false);
 
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
-  const [pnlSummary, setPnlSummary] = useState<{
-    totalRevenueHbar: number;
-    totalCostHbar: number;
-    netProfitHbar: number;
-    isProfitable: boolean;
-  } | null>(null);
+  const [pnlSummary, setPnlSummary] = useState<PnlSummary | null>(null);
 
   const applyAgentState = useCallback((agentData: Record<string, unknown>) => {
     const discovery = agentData.discovery as {
@@ -244,7 +179,6 @@ export default function SentinelYieldConsole() {
         setAgentOnline(false);
       }
 
-      // Direct Next.js server-side RPC discovery (no local agent required)
       try {
         const res = await fetch("/api/network/live", { cache: "no-store" });
         if (!res.ok) return;
@@ -308,7 +242,6 @@ export default function SentinelYieldConsole() {
   }, [pools]);
 
   const stakedPools = useMemo(() => pools.filter((p) => p.userStaked > 0), [pools]);
-
   const criticalPools = useMemo(() => pools.filter((p) => p.severity === "CRITICAL"), [pools]);
 
   const filteredPools = useMemo(() => {
@@ -326,13 +259,18 @@ export default function SentinelYieldConsole() {
         );
       })
       .sort((a, b) => {
-        if (b.userStaked > 0 !== a.userStaked > 0) return b.userStaked - a.userStaked;
+        if ((b.userStaked > 0) !== (a.userStaked > 0)) return b.userStaked - a.userStaked;
         if (b.riskAdjustedScore !== a.riskAdjustedScore) {
           return b.riskAdjustedScore - a.riskAdjustedScore;
         }
         return b.apyBps - a.apyBps;
       });
   }, [pools, protocolFilter, healthFilter, searchQuery]);
+
+  const protocolsList = useMemo(
+    () => ["ALL", ...Array.from(new Set(pools.map((p) => p.protocol)))],
+    [pools]
+  );
 
   const handleStakePool = async (poolId?: string) => {
     setBusyAction(poolId ? `stake-${poolId}` : "stake-auto");
@@ -351,27 +289,25 @@ export default function SentinelYieldConsole() {
       if (!res.ok) {
         setActionBanner({
           tone: "error",
-          title: "On-Chain Stake Blocked / Failed",
-          detail: data.error || "Unable to stake on-chain",
+          title: "Investment Blocked for Safety",
+          detail: data.error || "Unable to complete deposit right now.",
         });
         return;
       }
       if (data.state) applyAgentState(data.state);
       setActionBanner({
         tone: "success",
-        title: `Staked ${data.stakeResult.amountStaked} ${data.stakeResult.symbol} in ${data.stakeResult.poolName}`,
-        detail: `${data.selectionRationale}. Updated on-chain aToken balance: ${data.stakeResult.updatedStakedBalance.toFixed(4)} ${data.stakeResult.symbol}.`,
+        title: `Invested ${data.stakeResult.amountStaked} ${data.stakeResult.symbol} safely`,
+        detail: `Placed into ${data.stakeResult.poolName}. Your updated vault balance is ${data.stakeResult.updatedStakedBalance.toFixed(4)} ${data.stakeResult.symbol}.`,
         etherscanUrl: data.stakeResult.etherscanUrl,
         hashscanUrl: data.audit?.hashscanUrl,
       });
-    } catch (err) {
+    } catch {
       setActionBanner({
-        tone: "error",
-        title: "Agent Signer Required",
+        tone: "info",
+        title: "Local Guardian Server Needed for Live Deposits",
         detail:
-          err instanceof Error
-            ? `Start local agent server (${AGENT_URL}) with SEPOLIA_PRIVATE_KEY to broadcast real Sepolia stake transactions.`
-            : "Agent connection failed",
+          "You are viewing live blockchain rates. To send real deposits, start the local agent server on port 4020 with your Sepolia key.",
       });
     } finally {
       setBusyAction(null);
@@ -391,8 +327,8 @@ export default function SentinelYieldConsole() {
       if (!res.ok) {
         setActionBanner({
           tone: "error",
-          title: "On-Chain Withdraw Failed",
-          detail: data.error || "Withdraw reverted",
+          title: "Withdrawal Failed",
+          detail: data.error || "Unable to withdraw right now.",
         });
         return;
       }
@@ -401,7 +337,7 @@ export default function SentinelYieldConsole() {
       if (first) {
         setActionBanner({
           tone: "success",
-          title: `Withdrew ${first.amountWithdrawn.toFixed(4)} ${first.symbol} from ${first.poolName}`,
+          title: `Withdrew ${first.amountWithdrawn.toFixed(4)} ${first.symbol} to Safety`,
           detail: first.detail,
           etherscanUrl: first.etherscanUrl,
           hashscanUrl: first.audit?.hashscanUrl,
@@ -410,8 +346,8 @@ export default function SentinelYieldConsole() {
     } catch (err) {
       setActionBanner({
         tone: "error",
-        title: "Agent Signer Required",
-        detail: err instanceof Error ? err.message : "Failed to execute withdraw",
+        title: "Local Guardian Server Needed",
+        detail: err instanceof Error ? err.message : "Failed to connect to local agent.",
       });
     } finally {
       setBusyAction(null);
@@ -430,8 +366,8 @@ export default function SentinelYieldConsole() {
       if (!res.ok) {
         setGuardrailTrace({
           kind: "REJECTED",
-          title: "GuardController Error",
-          detail: data.error || "GuardController request failed",
+          title: "Safety Lock Check Failed",
+          detail: data.error || "Request failed",
           timestamp: new Date().toISOString(),
         });
         return;
@@ -443,14 +379,12 @@ export default function SentinelYieldConsole() {
         etherscanUrl: data.etherscanUrl,
         timestamp: new Date().toISOString(),
       });
-    } catch (err) {
+    } catch {
       setGuardrailTrace({
         kind: "REJECTED",
-        title: "Agent Offline for Live MetaTx",
+        title: "Local Guardian Server Offline",
         detail:
-          err instanceof Error
-            ? `Connect local agent (${AGENT_URL}) with SEPOLIA_PRIVATE_KEY + BLOXCHAIN_GOVERNED_ACCOUNT.`
-            : "Agent unreachable",
+          "Start the local agent on port 4020 with your Sepolia key to send a live test transaction.",
         timestamp: new Date().toISOString(),
       });
     } finally {
@@ -466,8 +400,8 @@ export default function SentinelYieldConsole() {
       if (!res.ok) {
         setActionBanner({
           tone: "error",
-          title: "x402 Settlement Failed",
-          detail: data.error || "Unable to settle x402 request",
+          title: "Safety Check Payment Failed",
+          detail: data.error || "Unable to complete payment",
         });
         return;
       }
@@ -475,15 +409,15 @@ export default function SentinelYieldConsole() {
       await syncLivePools(false);
       setActionBanner({
         tone: "success",
-        title: "x402 Hedera Micro-Payment Settled On-Chain",
-        detail: `Settled 0.25 HBAR via ExactHederaScheme (${data.txId || data.settlementMode}).`,
+        title: "Paid Safety Check Completed (0.25 HBAR)",
+        detail: `Recorded on Hedera (${data.txId || data.settlementMode}).`,
         hashscanUrl: data.hashscanUrl,
       });
-    } catch (err) {
+    } catch {
       setActionBanner({
-        tone: "error",
-        title: "x402 Requires Agent Backend",
-        detail: err instanceof Error ? err.message : "Agent unreachable",
+        tone: "info",
+        title: "Local Guardian Server Needed",
+        detail: "Start the local agent on port 4020 to settle live Hedera x402 payments.",
       });
     } finally {
       setBusyAction(null);
@@ -503,84 +437,43 @@ export default function SentinelYieldConsole() {
     }
   };
 
-  const protocolsList = useMemo(
-    () => ["ALL", ...Array.from(new Set(pools.map((p) => p.protocol)))],
-    [pools]
-  );
+  const parsedStakeNum = Number(stakeAmount);
+  const estAnnualEarnings =
+    bestStakeablePool && Number.isFinite(parsedStakeNum) && parsedStakeNum > 0
+      ? (parsedStakeNum * (bestStakeablePool.apyBps / 100)) / 100
+      : 0;
 
   return (
-    <div className="min-h-screen bg-[#F6F7F5] text-[#0F172A]">
-      {/* Top Telemetry Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight">SentinelYield</h1>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                  <Radio className="h-3 w-3 animate-pulse" />
-                  LIVE ON-CHAIN DISCOVERY
-                </span>
-                {agentOnline && (
-                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-mono text-slate-600">
-                    Monitor #{scanCount}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">
-                Real-Time Multi-Protocol Pool Discovery • Optimal Yield Selection • Active Stake Anomaly Defense
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen flex flex-col bg-[#f5f5f7] text-[#1d1d1f]">
+      <AppleNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        sepoliaAccount={sepoliaAccount}
+        sepoliaBalance={sepoliaBalance}
+        hederaAccount={hederaAccount}
+        hederaBalance={hederaBalance}
+        agentOnline={agentOnline}
+        loadingPools={loadingPools}
+        onRefreshRates={() => void syncLivePools(true)}
+        busy={busyAction !== null}
+      />
 
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1">
-              <span className="text-slate-500">Hedera:</span>{" "}
-              <span className="font-semibold text-slate-800">{hederaAccount}</span>
-              {hederaBalance !== null && (
-                <span className="ml-1.5 text-emerald-700">{hederaBalance} HBAR</span>
-              )}
-            </div>
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1">
-              <span className="text-slate-500">Sepolia:</span>{" "}
-              <span className="font-semibold text-slate-800">
-                {sepoliaAccount.slice(0, 6)}...{sepoliaAccount.slice(-4)}
-              </span>
-              {sepoliaBalance !== null && (
-                <span className="ml-1.5 text-emerald-700">{sepoliaBalance} ETH</span>
-              )}
-            </div>
-            <button
-              onClick={() => void syncLivePools(true)}
-              disabled={loadingPools || busyAction !== null}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-sans text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingPools ? "animate-spin" : ""}`} />
-              Scan On-Chain Now
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+      <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
         {actionBanner && (
           <div
-            className={`flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3.5 text-xs ${
+            className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 text-[13px] ${
               actionBanner.tone === "success"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                ? "border-[#b7e4c7] bg-[#eaf7ef] text-[#14532d]"
                 : actionBanner.tone === "error"
-                  ? "border-rose-200 bg-rose-50 text-rose-900"
-                  : "border-slate-200 bg-white text-slate-800"
+                  ? "border-[#fecdd3] bg-[#fff0f2] text-[#881337]"
+                  : "border-[#d2d2d7] bg-[#ffffff] text-[#1d1d1f]"
             }`}
           >
             <div>
-              <p className="font-semibold">{actionBanner.title}</p>
-              <p className="mt-0.5 opacity-90">{actionBanner.detail}</p>
+              <p className="font-semibold text-[14px]">{actionBanner.title}</p>
+              <p className="mt-0.5 text-[13px] opacity-90">{actionBanner.detail}</p>
             </div>
-            <div className="flex items-center gap-3 font-mono">
+            <div className="flex items-center gap-3 text-[13px] font-medium">
               {actionBanner.etherscanUrl && (
                 <a
                   href={actionBanner.etherscanUrl}
@@ -588,7 +481,7 @@ export default function SentinelYieldConsole() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 underline"
                 >
-                  Etherscan <ArrowUpRight className="h-3.5 w-3.5" />
+                  View Receipt <ArrowUpRight className="w-3.5 h-3.5" />
                 </a>
               )}
               {actionBanner.hashscanUrl && (
@@ -598,631 +491,670 @@ export default function SentinelYieldConsole() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 underline"
                 >
-                  HashScan HCS <ArrowUpRight className="h-3.5 w-3.5" />
+                  Hedera Proof <ArrowUpRight className="w-3.5 h-3.5" />
                 </a>
               )}
             </div>
           </div>
         )}
 
-        {/* Primary Action Grid: Best Pool Selection vs Live Staked Position Monitor */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {/* Card 1: Dynamic Optimal Pool Selection & Real Staking */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-emerald-600" />
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Autonomous Optimal Pool Selector
-                  </h2>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Evaluates {pools.length} live reserves discovered from on-chain registries (zero fixed .env pools) and blocks high-APY pools showing utilization or TVL anomalies.
-                </p>
-              </div>
-              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600">
-                {criticalPools.length} CRITICAL Filtered
-              </span>
-            </div>
+        {/* OVERVIEW TAB — Simple, Visual, Zero-Jargon Experience */}
+        {activeTab === "overview" && (
+          <div className="space-y-6">
+            {/* Band 1: Apple-Style Bold Dark Hero Showcase */}
+            <section className="bg-[#000000] text-[#ffffff] rounded-2xl p-6 sm:p-10">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-7 space-y-5">
+                  <h1 className="text-[32px] sm:text-[46px] font-semibold tracking-[-0.03em] leading-[1.08] text-[#ffffff]">
+                    Smart savings that protect themselves.
+                  </h1>
+                  <p className="text-[16px] sm:text-[18px] text-[#a1a1a6] leading-relaxed max-w-[560px]">
+                    No complicated DeFi charts needed. Put your funds in once—our automated guardian
+                    picks the safest high-earning vault and pulls your money out if a vault starts
+                    losing cash.
+                  </p>
 
-            {bestStakeablePool ? (
-              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
-                      #1 Risk-Adjusted Healthy Target
+                  {/* 3 Plain Live Metrics */}
+                  <div className="pt-2 flex flex-wrap items-center gap-3 text-[13px] tabular-nums">
+                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
+                      <strong className="text-[#2997ff]">
+                        {loadingPools && pools.length === 0 ? "..." : pools.length}
+                      </strong>{" "}
+                      Vaults Checked Live
                     </span>
-                    <h3 className="text-lg font-bold text-slate-900">
-                      {bestStakeablePool.poolName}{" "}
-                      <span className="text-xs font-normal text-slate-500">
-                        ({bestStakeablePool.protocol} • {bestStakeablePool.chain})
-                      </span>
-                    </h3>
-                  </div>
-                  <div className="text-right font-mono">
-                    <div className="text-xl font-bold tabular-nums text-emerald-700">
-                      {(bestStakeablePool.apyBps / 100).toFixed(2)}% APY
-                    </div>
-                    <div className="text-[11px] text-slate-600 tabular-nums">
-                      Util {(bestStakeablePool.utilizationBps / 100).toFixed(1)}% • Score{" "}
-                      {bestStakeablePool.riskAdjustedScore.toFixed(2)}
-                    </div>
+                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
+                      <strong className="text-[#e5566f]">
+                        {loadingPools && pools.length === 0 ? "..." : criticalPools.length}
+                      </strong>{" "}
+                      Unsafe Vaults Skipped
+                    </span>
+                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
+                      <strong className="text-[#3fc07a]">50%</strong> Auto-Rescue Rule
+                    </span>
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-emerald-200/70 pt-3 text-xs font-mono">
+                {/* Right: Live "Top Pick" Quick Preview Card inside Hero */}
+                <div className="lg:col-span-5 bg-[#161617] border border-[#2c2c2e] rounded-2xl p-6 space-y-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] text-[#a1a1a6]">Best Safe Vault Right Now</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#172a1d] text-[#3fc07a] text-[12px] font-medium whitespace-nowrap shrink-0">
+                      Verified Safe
+                    </span>
+                  </div>
+
+                  {bestStakeablePool ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-4">
+                        <div>
+                          <div className="text-[22px] font-semibold text-[#ffffff]">
+                            {bestStakeablePool.symbol} Savings
+                          </div>
+                          <div className="text-[13px] text-[#a1a1a6]">
+                            via {bestStakeablePool.protocol}
+                          </div>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <div className="text-[32px] font-semibold text-[#3fc07a] leading-none">
+                            {(bestStakeablePool.apyBps / 100).toFixed(2)}%
+                          </div>
+                          <div className="text-[12px] text-[#a1a1a6] mt-1">yearly return</div>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-lg bg-[#000000] border border-[#2c2c2e] flex items-center justify-between text-[13px] tabular-nums">
+                        <span className="text-[#a1a1a6]">Available Cash</span>
+                        <span className="font-semibold text-[#ffffff]">
+                          {formatCash(bestStakeablePool.availableLiquidity)}{" "}
+                          {bestStakeablePool.symbol}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleStakePool()}
+                        disabled={busyAction !== null}
+                        className="w-full h-11 px-5 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                      >
+                        {busyAction === "stake-auto"
+                          ? "Investing..."
+                          : `Invest ${stakeAmount || "250"} ${bestStakeablePool.symbol} in Best Vault`}
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    </>
+                  ) : (
+                    <div className="py-6 text-[14px] text-[#a1a1a6]">
+                      {loadingPools
+                        ? "Scanning live savings vaults..."
+                        : "Waiting for a healthy vault to open."}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Band 2: Simple 2-Card Action Workspace ("Invest" & "Your Active Savings") */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left: Simple Invest Card */}
+              <section className="lg:col-span-6 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 flex flex-col justify-between gap-5">
+                <div className="space-y-4">
                   <div>
-                    <div className="text-slate-500 font-sans">Available Cash</div>
-                    <div className="font-semibold tabular-nums">
-                      {formatCompact(bestStakeablePool.availableLiquidity)} {bestStakeablePool.symbol}
-                    </div>
+                    <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                      1. Choose How Much to Invest
+                    </h2>
+                    <p className="text-[14px] text-[#5c5c62] mt-1">
+                      We automatically select the safest vault with the strongest return.
+                    </p>
                   </div>
-                  <div>
-                    <div className="text-slate-500 font-sans">My On-Chain Stake</div>
-                    <div className="font-semibold tabular-nums text-emerald-700">
-                      {bestStakeablePool.userStaked.toFixed(4)} {bestStakeablePool.symbol}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500 font-sans">Pool Contract</div>
-                    <div className="truncate font-semibold">
-                      {bestStakeablePool.address.slice(0, 6)}...{bestStakeablePool.address.slice(-4)}
-                    </div>
-                  </div>
-                </div>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <div className="flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
-                    <input
-                      type="number"
-                      min="0.001"
-                      step="any"
-                      value={stakeAmount}
-                      onChange={(e) => setStakeAmount(e.target.value)}
-                      className="w-20 font-mono font-semibold text-slate-900 focus:outline-none"
-                      aria-label="Stake amount"
-                    />
-                    <span className="ml-1 font-mono text-slate-500">{bestStakeablePool.symbol}</span>
-                  </div>
-                  <button
-                    onClick={() => void handleStakePool()}
-                    disabled={busyAction !== null}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <Coins className="h-3.5 w-3.5" />
-                    {busyAction === "stake-auto"
-                      ? "Staking On-Chain..."
-                      : `Stake Optimal Pool (${bestStakeablePool.symbol}) On-Chain`}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
-                {loadingPools
-                  ? "Querying live protocol registries on Sepolia & Hedera Testnet..."
-                  : "No healthy stakeable pools currently pass all anomaly guardrails."}
-              </div>
-            )}
-
-            {criticalPools.length > 0 && (
-              <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
-                <span>
-                  <strong>Anomalies Avoided Automatically:</strong> Agent rejected{" "}
-                  {criticalPools.slice(0, 3).map((p) => `${p.poolName} (${(p.apyBps / 100).toFixed(1)}% APY, ${(p.utilizationBps / 100).toFixed(1)}% util)`).join(", ")}
-                  {criticalPools.length > 3 ? ` + ${criticalPools.length - 3} more` : ""}.
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Card 2: Real-Time Active Staked Position Monitor */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-slate-700" />
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Active Staked Pool Anomaly Monitor
-                  </h2>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Continuously watches every pool holding your live on-chain stake for ≥50% TVL drops (10m window), ≥95% utilization spikes, or reserve freezes — triggering real Pool.withdraw().
-                </p>
-              </div>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                  stakedPools.some((p) => p.severity === "CRITICAL")
-                    ? "bg-rose-100 text-rose-700"
-                    : stakedPools.length > 0
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-slate-100 text-slate-600"
-                }`}
-              >
-                {stakedPools.length} Staked {stakedPools.length === 1 ? "Pool" : "Pools"}
-              </span>
-            </div>
-
-            {stakedPools.length > 0 ? (
-              <div className="mt-4 space-y-3">
-                {stakedPools.map((sp) => (
-                  <div
-                    key={sp.poolId}
-                    className={`rounded-lg border p-3.5 ${
-                      sp.severity === "CRITICAL"
-                        ? "border-rose-300 bg-rose-50"
-                        : "border-slate-200 bg-slate-50/70"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900">{sp.poolName}</span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                              sp.severity === "CRITICAL"
-                                ? "bg-rose-200 text-rose-800"
-                                : sp.severity === "WARNING"
-                                  ? "bg-amber-200 text-amber-800"
-                                  : "bg-emerald-100 text-emerald-800"
+                  {bestStakeablePool ? (
+                    <div className="space-y-4">
+                      {/* Quick Amount Pills */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {QUICK_AMOUNTS.map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setStakeAmount(amt)}
+                            className={`h-9 px-4 rounded-full text-[13px] tabular-nums transition-colors ${
+                              stakeAmount === amt
+                                ? "bg-[#1d1d1f] text-[#ffffff] font-medium"
+                                : "bg-[#f5f5f7] text-[#1d1d1f] hover:bg-[#e8e8ed]"
                             }`}
                           >
-                            {sp.severity === "SAFE" ? "MONITORING • SAFE" : sp.severity}
+                            {amt} {bestStakeablePool.symbol}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Custom Input + Earnings Preview */}
+                      <div className="p-4 rounded-lg bg-[#f5f5f7] border border-[#e5e5ea] space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <label
+                            htmlFor="simple-stake-input"
+                            className="text-[13px] font-medium text-[#1d1d1f]"
+                          >
+                            Amount to invest
+                          </label>
+                          <div className="flex items-center h-9 rounded-full bg-[#ffffff] border border-[#d2d2d7] px-3.5">
+                            <input
+                              id="simple-stake-input"
+                              type="number"
+                              min="0.001"
+                              step="any"
+                              value={stakeAmount}
+                              onChange={(e) => setStakeAmount(e.target.value)}
+                              className="w-24 text-[14px] font-semibold text-[#1d1d1f] tabular-nums focus:outline-none"
+                            />
+                            <span className="text-[13px] text-[#5c5c62]">
+                              {bestStakeablePool.symbol}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pt-2.5 border-t border-[#e5e5ea] flex items-center justify-between text-[13px] tabular-nums">
+                          <span className="text-[#5c5c62]">Estimated yearly profit</span>
+                          <span className="font-semibold text-[#1e7e48]">
+                            +{estAnnualEarnings.toFixed(2)} {bestStakeablePool.symbol} / year
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-500">{sp.reason}</p>
                       </div>
+
                       <button
-                        onClick={() => void handleWithdrawPool(sp.poolId)}
+                        type="button"
+                        onClick={() => void handleStakePool()}
                         disabled={busyAction !== null}
-                        className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        className="w-full h-11 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
                       >
-                        {busyAction === `withdraw-${sp.poolId}`
-                          ? "Withdrawing..."
-                          : "Emergency Withdraw On-Chain"}
+                        {busyAction === "stake-auto"
+                          ? "Investing Safely..."
+                          : `Invest in ${bestStakeablePool.symbol} Vault (${(
+                              bestStakeablePool.apyBps / 100
+                            ).toFixed(2)}% / yr)`}
                       </button>
                     </div>
-
-                    <div className="mt-3 grid grid-cols-4 gap-2 border-t border-slate-200 pt-2.5 text-xs font-mono">
-                      <div>
-                        <div className="font-sans text-slate-500">Live Stake</div>
-                        <div className="font-semibold tabular-nums text-emerald-700">
-                          {sp.userStaked.toFixed(4)} {sp.symbol}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="font-sans text-slate-500">Live APY</div>
-                        <div className="font-semibold tabular-nums">
-                          {(sp.apyBps / 100).toFixed(2)}%
-                        </div>
-                      </div>
-                      <div>
-                        <div className="font-sans text-slate-500">Utilization</div>
-                        <div className="font-semibold tabular-nums">
-                          {(sp.utilizationBps / 100).toFixed(1)}%
-                        </div>
-                      </div>
-                      <div>
-                        <div className="font-sans text-slate-500">10m TVL Drop</div>
-                        <div className="font-semibold tabular-nums">
-                          {(sp.tvlDropPct ?? 0).toFixed(1)}%
-                        </div>
-                      </div>
+                  ) : (
+                    <div className="p-5 rounded-lg bg-[#f5f5f7] text-[14px] text-[#5c5c62]">
+                      {loadingPools
+                        ? "Checking live vaults across networks..."
+                        : "No safe vaults are open right now."}
                     </div>
+                  )}
+                </div>
+
+                {criticalPools.length > 0 && (
+                  <div className="flex items-start gap-2.5 rounded-lg bg-[#fffbeb] border border-[#fde68a] p-3.5 text-[13px] text-[#92400e]">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Auto-Skipped {criticalPools.length} Risky Vaults:</strong> They are
+                      95%–100% borrowed right now, which makes withdrawing unsafe.
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="mt-4 flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50/50 px-4 py-8 text-center">
-                <ShieldCheck className="h-6 w-6 text-slate-400" />
-                <p className="mt-2 text-xs font-medium text-slate-700">
-                  No Active On-Chain Stake Monitored Yet
-                </p>
-                <p className="mt-1 max-w-sm text-[11px] text-slate-500">
-                  Click &quot;Stake Optimal Pool On-Chain&quot; on the left to supply testnet assets into the #1 discovered pool; the real-time monitor will immediately begin guarding your live aToken position.
-                </p>
-              </div>
-            )}
+                )}
+              </section>
 
-            <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-              <span>Policy: Max TVL Drop ≥50% (10m) | Max Util ≥95%</span>
-              <span>
-                Last RPC sync:{" "}
-                {lastUpdatedMs ? new Date(lastUpdatedMs).toLocaleTimeString() : "pending..."}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Discovered On-Chain Pools Table */}
-        <section className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Live On-Chain Discovered Yield Pools ({filteredPools.length} of {pools.length})
-              </h2>
-              <p className="text-xs text-slate-500">
-                Queried dynamically from Aave V3 PoolAddressesProvider, Compound V3 Comet, and Bonzo Finance ProtocolDataProvider.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
-                {protocolsList.map((proto) => (
-                  <button
-                    key={proto}
-                    onClick={() => setProtocolFilter(proto)}
-                    className={`rounded px-2.5 py-1 font-medium transition ${
-                      protocolFilter === proto
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {proto}
-                  </button>
-                ))}
-              </div>
-              <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
-                {(["ALL", "SAFE", "CRITICAL"] as const).map((hf) => (
-                  <button
-                    key={hf}
-                    onClick={() => setHealthFilter(hf)}
-                    className={`rounded px-2 py-1 font-medium ${
-                      healthFilter === hf
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    {hf}
-                  </button>
-                ))}
-              </div>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter symbol..."
-                  className="w-36 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-2.5">Pool / Protocol</th>
-                  <th className="px-4 py-2.5">Chain</th>
-                  <th className="px-4 py-2.5 text-right">Available Cash</th>
-                  <th className="px-4 py-2.5 text-right">Utilization</th>
-                  <th className="px-4 py-2.5 text-right">Supply APY</th>
-                  <th className="px-4 py-2.5 text-right">My Stake</th>
-                  <th className="px-4 py-2.5">Anomaly Guard</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredPools.map((pool) => {
-                  const isBest = bestStakeablePool?.poolId === pool.poolId;
-                  return (
-                    <tr
-                      key={pool.poolId}
-                      className={`hover:bg-slate-50/70 ${
-                        pool.userStaked > 0
-                          ? "bg-emerald-50/30"
-                          : isBest
-                            ? "bg-emerald-50/20"
-                            : ""
+              {/* Right: Your Active Savings & Safety Shield */}
+              <section className="lg:col-span-6 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 flex flex-col justify-between gap-5">
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                        2. Your Protected Savings
+                      </h2>
+                      <p className="text-[14px] text-[#5c5c62] mt-1">
+                        Watched every moment. Withdraw anytime or let auto-rescue protect you.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-3 py-1 rounded-full text-[12px] font-medium shrink-0 ${
+                        stakedPools.length > 0
+                          ? "bg-[#eaf7ef] text-[#1e7e48]"
+                          : "bg-[#f5f5f7] text-[#5c5c62]"
                       }`}
                     >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900">{pool.poolName}</span>
-                          {isBest && (
-                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              #1 OPTIMAL
-                            </span>
-                          )}
-                          {pool.userStaked > 0 && (
-                            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                              STAKED
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500">
-                          {pool.protocol} • {pool.tokenAddress.slice(0, 6)}...
-                          {pool.tokenAddress.slice(-4)}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-600">{pool.chain}</td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums">
-                        {formatCompact(pool.availableLiquidity)} {pool.symbol}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums">
-                        <span
+                      {stakedPools.length} Active
+                    </span>
+                  </div>
+
+                  {stakedPools.length > 0 ? (
+                    <div className="space-y-3">
+                      {stakedPools.map((sp) => {
+                        const isCrit = sp.severity === "CRITICAL";
+                        return (
+                          <div
+                            key={sp.poolId}
+                            className={`p-4 rounded-lg border space-y-3 ${
+                              isCrit
+                                ? "border-[#fecdd3] bg-[#fff0f2]"
+                                : "border-[#e5e5ea] bg-[#f5f5f7]"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[16px] font-semibold text-[#1d1d1f]">
+                                    {sp.symbol} via {sp.protocol}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
+                                      isCrit
+                                        ? "bg-[#c41e3a] text-[#ffffff]"
+                                        : "bg-[#eaf7ef] text-[#1e7e48]"
+                                    }`}
+                                  >
+                                    {isCrit ? "Danger — Exiting" : "Safe & Guarded"}
+                                  </span>
+                                </div>
+                                <p className="text-[13px] text-[#5c5c62] mt-0.5">
+                                  {sp.severity === "SAFE"
+                                    ? "Healthy cash reserves and normal activity"
+                                    : sp.reason}
+                                </p>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleWithdrawPool(sp.poolId)}
+                                disabled={busyAction !== null}
+                                className="h-9 px-4 rounded-full border border-[#c41e3a] bg-[#ffffff] text-[13px] font-medium text-[#c41e3a] hover:bg-[#fff0f2] transition-colors disabled:opacity-50"
+                              >
+                                {busyAction === `withdraw-${sp.poolId}`
+                                  ? "Withdrawing..."
+                                  : "Withdraw Now"}
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[#e5e5ea] text-[13px] tabular-nums">
+                              <div>
+                                <div className="text-[12px] text-[#6e6e73]">Your Balance</div>
+                                <div className="font-semibold text-[#1e7e48]">
+                                  {sp.userStaked.toFixed(4)} {sp.symbol}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[12px] text-[#6e6e73]">Yearly Return</div>
+                                <div className="font-semibold text-[#1d1d1f]">
+                                  {(sp.apyBps / 100).toFixed(2)}%
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[12px] text-[#6e6e73]">10m Cash Drop</div>
+                                <div className="font-semibold text-[#1d1d1f]">
+                                  {(sp.tvlDropPct ?? 0).toFixed(1)}%
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-6 rounded-lg border border-dashed border-[#d2d2d7] bg-[#f5f5f7] text-center space-y-2">
+                      <ShieldCheck className="w-7 h-7 text-[#1e7e48] mx-auto" />
+                      <div className="text-[15px] font-semibold text-[#1d1d1f]">
+                        Ready to guard your first deposit
+                      </div>
+                      <p className="text-[13px] text-[#5c5c62] max-w-sm mx-auto">
+                        Once you invest on the left, your balance appears here with a live 24/7
+                        safety shield and 1-click withdrawal.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#5c5c62]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#1d1d1f]" />
+                    Protected by on-chain safety lock
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("safety")}
+                    className="text-[#0066cc] font-medium hover:underline"
+                  >
+                    Verify security &rarr;
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            {/* Band 3: Top Vaults at a Glance */}
+            <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                    Live Savings Vaults at a Glance
+                  </h2>
+                  <p className="text-[14px] text-[#5c5c62] mt-0.5">
+                    Green vaults are healthy and open. Red vaults are too full and skipped for your
+                    protection.
+                  </p>
+                </div>
+                <span className="text-[12px] text-[#6e6e73] tabular-nums">
+                  {lastUpdatedMs
+                    ? `Updated ${new Date(lastUpdatedMs).toLocaleTimeString()}`
+                    : "Updating..."}
+                </span>
+              </div>
+
+              <TvlVelocityChart
+                pools={pools}
+                loading={loadingPools}
+                onStakePool={(id) => void handleStakePool(id)}
+                onWithdrawPool={(id) => void handleWithdrawPool(id)}
+                onSeeAll={() => setActiveTab("vaults")}
+                busyAction={busyAction}
+              />
+            </section>
+
+            {/* Band 4: Apple Dark Interactive "Why Automated Protection Matters" */}
+            <AppleProductTour onOpenProofs={() => setActiveTab("safety")} />
+          </div>
+        )}
+
+        {/* ALL VAULTS TAB — Full Searchable List in Plain English */}
+        {activeTab === "vaults" && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+                  All Live Savings Vaults ({filteredPools.length} of {pools.length})
+                </h1>
+                <p className="text-[14px] text-[#5c5c62] mt-1">
+                  Every lending vault found live across Aave V3, Compound V3, and Bonzo Finance.
+                </p>
+              </div>
+            </div>
+
+            <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex max-w-full overflow-x-auto rounded-full bg-[#f5f5f7] border border-[#e5e5ea] p-0.5 text-[13px]">
+                    {protocolsList.map((proto) => (
+                      <button
+                        key={proto}
+                        type="button"
+                        onClick={() => setProtocolFilter(proto)}
+                        className={`px-3.5 py-1 rounded-full whitespace-nowrap transition-colors ${
+                          protocolFilter === proto
+                            ? "bg-[#ffffff] text-[#1d1d1f] font-medium border border-[#e5e5ea]"
+                            : "text-[#5c5c62] hover:text-[#1d1d1f]"
+                        }`}
+                      >
+                        {proto === "ALL" ? "All Providers" : proto}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="inline-flex rounded-full bg-[#f5f5f7] border border-[#e5e5ea] p-0.5 text-[13px]">
+                    {(
+                      [
+                        { id: "ALL", label: "All" },
+                        { id: "SAFE", label: "Safe Only" },
+                        { id: "CRITICAL", label: "Risky (Skipped)" },
+                      ] as const
+                    ).map((hf) => (
+                      <button
+                        key={hf.id}
+                        type="button"
+                        onClick={() => setHealthFilter(hf.id)}
+                        className={`px-3 py-1 rounded-full whitespace-nowrap transition-colors ${
+                          healthFilter === hf.id
+                            ? "bg-[#ffffff] text-[#1d1d1f] font-medium border border-[#e5e5ea]"
+                            : "text-[#5c5c62] hover:text-[#1d1d1f]"
+                        }`}
+                      >
+                        {hf.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6e6e73]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search coin (e.g. USDC)..."
+                    aria-label="Search vaults"
+                    className="w-48 h-9 rounded-full border border-[#d2d2d7] bg-[#ffffff] pl-8 pr-3 text-[13px] text-[#1d1d1f] placeholder:text-[#6e6e73] focus:outline-none focus:border-[#0071e3]"
+                  />
+                </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[13px]">
+                  <thead>
+                    <tr className="border-b border-[#e5e5ea] text-[12px] text-[#6e6e73]">
+                      <th className="py-3 px-5 font-normal">Vault</th>
+                      <th className="py-3 px-3 font-normal">Network</th>
+                      <th className="py-3 px-3 text-right font-normal">Cash Available</th>
+                      <th className="py-3 px-3 text-right font-normal">How Full</th>
+                      <th className="py-3 px-3 text-right font-normal">Yearly Return</th>
+                      <th className="py-3 px-3 text-right font-normal">Your Balance</th>
+                      <th className="py-3 px-3 font-normal">Safety Check</th>
+                      <th className="py-3 px-5 text-right font-normal">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#efeff4]">
+                    {filteredPools.map((pool) => {
+                      const isBest = bestStakeablePool?.poolId === pool.poolId;
+                      return (
+                        <tr
+                          key={pool.poolId}
                           className={
-                            pool.utilizationBps >= 9500
-                              ? "font-semibold text-rose-600"
-                              : pool.utilizationBps >= 8000
-                                ? "text-amber-600"
-                                : "text-slate-700"
+                            pool.userStaked > 0
+                              ? "bg-[#f4fbf7]"
+                              : isBest
+                                ? "bg-[#f8fbff]"
+                                : "bg-[#ffffff]"
                           }
                         >
-                          {(pool.utilizationBps / 100).toFixed(1)}%
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-emerald-700">
-                        {(pool.apyBps / 100).toFixed(2)}%
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums">
-                        {pool.userStaked > 0 ? (
-                          <span className="font-semibold text-emerald-700">
-                            {pool.userStaked.toFixed(4)} {pool.symbol}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">0.00</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          {pool.severity === "SAFE" ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          ) : pool.severity === "WARNING" ? (
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                          ) : (
-                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                          )}
-                          <span className="max-w-[210px] truncate text-[11px] text-slate-600" title={pool.reason}>
-                            {pool.reason}
-                          </span>
+                          <td className="py-3.5 px-5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-[#1d1d1f]">
+                                {pool.symbol} Vault
+                              </span>
+                              {isBest && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium">
+                                  Top Pick
+                                </span>
+                              )}
+                              {pool.userStaked > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-[#1d1d1f] text-[#ffffff] text-[11px] font-medium">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[12px] text-[#6e6e73] mt-0.5">
+                              {pool.protocol}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-[#5c5c62]">{pool.chain}</td>
+                          <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
+                            {formatCash(pool.availableLiquidity)} {pool.symbol}
+                          </td>
+                          <td
+                            className={`py-3.5 px-3 text-right tabular-nums font-medium ${
+                              pool.utilizationBps >= 9500
+                                ? "text-[#c41e3a]"
+                                : pool.utilizationBps >= 8000
+                                  ? "text-[#92400e]"
+                                  : "text-[#1d1d1f]"
+                            }`}
+                          >
+                            {(pool.utilizationBps / 100).toFixed(0)}%
+                          </td>
+                          <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-[#1e7e48]">
+                            {(pool.apyBps / 100).toFixed(2)}%
+                          </td>
+                          <td className="py-3.5 px-3 text-right tabular-nums">
+                            {pool.userStaked > 0 ? (
+                              <span className="font-medium text-[#1e7e48]">
+                                {pool.userStaked.toFixed(4)} {pool.symbol}
+                              </span>
+                            ) : (
+                              <span className="text-[#6e6e73]">0</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <div className="flex items-center gap-1.5">
+                              {pool.severity === "SAFE" ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#1e7e48]" />
+                              ) : (
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[#c41e3a]" />
+                              )}
+                              <span className="text-[12px] text-[#5c5c62]">
+                                {pool.severity === "SAFE" ? "Healthy" : "Too Full / Unsafe"}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-5 text-right">
+                            {pool.userStaked > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleWithdrawPool(pool.poolId)}
+                                disabled={busyAction !== null}
+                                className="h-8 px-3.5 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[12px] font-medium disabled:opacity-50"
+                              >
+                                Withdraw
+                              </button>
+                            ) : pool.stakeSupported && pool.severity !== "CRITICAL" ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleStakePool(pool.poolId)}
+                                disabled={busyAction !== null}
+                                className="h-8 px-3.5 rounded-full bg-[#1d1d1f] text-[#ffffff] hover:bg-[#333336] text-[12px] font-medium disabled:opacity-50"
+                              >
+                                Invest
+                              </button>
+                            ) : (
+                              <span className="text-[12px] text-[#6e6e73]">
+                                {pool.severity === "CRITICAL" ? "Skipped" : "View Only"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile 2-line List */}
+              <div className="md:hidden divide-y divide-[#efeff4]">
+                {filteredPools.map((pool) => (
+                  <div key={pool.poolId} className="px-5 py-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[14px] font-semibold text-[#1d1d1f]">
+                          {pool.symbol} Vault · {pool.protocol}
                         </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {pool.userStaked > 0 ? (
-                          <button
-                            onClick={() => void handleWithdrawPool(pool.poolId)}
-                            disabled={busyAction !== null}
-                            className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            Withdraw
-                          </button>
-                        ) : pool.stakeSupported && pool.severity !== "CRITICAL" ? (
-                          <button
-                            onClick={() => void handleStakePool(pool.poolId)}
-                            disabled={busyAction !== null}
-                            className="rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-                          >
-                            Stake
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">
-                            {pool.severity === "CRITICAL" ? "Blocked" : "Read-Only"}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Bottom Governance, Real-Time Monitor Log, and x402 / ENSv2 Panel */}
-        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          {/* Monitor Feed */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Radio className="h-4 w-4 text-emerald-600" />
-                Live Pool Monitor Heartbeat
-              </h3>
-              <span className="font-mono text-[11px] text-slate-500">
-                Scans: {scanCount}
-              </span>
-            </div>
-            <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
-              {monitorEvents.length === 0 ? (
-                <p className="text-slate-500">
-                  {agentOnline
-                    ? "Waiting for next monitor event..."
-                    : "Start agent server to view real-time background monitor ticks and auto-exit events."}
-                </p>
-              ) : (
-                monitorEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className={`rounded-md border p-2.5 ${
-                      ev.type === "AUTO_EMERGENCY_EXIT" || ev.type === "ANOMALY_ALERT"
-                        ? "border-rose-200 bg-rose-50"
-                        : ev.type === "STAKE" || ev.type === "WITHDRAW"
-                          ? "border-emerald-200 bg-emerald-50/50"
-                          : "border-slate-100 bg-slate-50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
-                      <span className="font-semibold text-slate-700">{ev.type}</span>
-                      <span>{new Date(ev.timestampMs).toLocaleTimeString()}</span>
-                    </div>
-                    <p className="mt-1 text-slate-700">{ev.message}</p>
-                    {(ev.etherscanUrl || ev.hcsHashscanUrl) && (
-                      <div className="mt-1 flex gap-3 font-mono text-[11px]">
-                        {ev.etherscanUrl && (
-                          <a
-                            href={ev.etherscanUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-emerald-700 underline"
-                          >
-                            Sepolia Tx
-                          </a>
-                        )}
-                        {ev.hcsHashscanUrl && (
-                          <a
-                            href={ev.hcsHashscanUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-slate-700 underline"
-                          >
-                            HCS #{ev.hcsSequenceNumber}
-                          </a>
-                        )}
+                        <div className="text-[12px] text-[#5c5c62]">
+                          {(pool.utilizationBps / 100).toFixed(0)}% full ·{" "}
+                          {pool.severity === "SAFE" ? "Safe" : "Unsafe"}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* ParticleCS Bloxchain GuardController */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                <Lock className="h-4 w-4 text-slate-700" />
-                Bloxchain GuardController (Sepolia)
-              </h3>
-              <span className="font-mono text-[11px] text-slate-500">
-                {bloxchainAccount.slice(0, 6)}...{bloxchainAccount.slice(-4)}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              On-chain RBAC & selector allowlist enforced via ParticleCS BasicAccount before every guarded meta-transaction.
-            </p>
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={() => void handleBloxchainTest("ALLOWED")}
-                disabled={busyAction !== null}
-                className="flex-1 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-              >
-                {busyAction === "blox-ALLOWED" ? "Executing..." : "Run ALLOWED Tx"}
-              </button>
-              <button
-                onClick={() => void handleBloxchainTest("REJECTED")}
-                disabled={busyAction !== null}
-                className="flex-1 rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-              >
-                {busyAction === "blox-REJECTED" ? "Probing..." : "Run REJECTED Tx"}
-              </button>
-            </div>
-            {guardrailTrace && (
-              <div
-                className={`mt-3 rounded-lg border p-3 text-xs ${
-                  guardrailTrace.kind === "ALLOWED"
-                    ? "border-emerald-200 bg-emerald-50/50"
-                    : "border-rose-200 bg-rose-50/50"
-                }`}
-              >
-                <div className="flex items-center gap-1.5 font-semibold">
-                  {guardrailTrace.kind === "ALLOWED" ? (
-                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <ShieldAlert className="h-4 w-4 text-rose-600" />
-                  )}
-                  <span>{guardrailTrace.title}</span>
-                </div>
-                <p className="mt-1 font-mono text-[11px] text-slate-600 break-all">
-                  {guardrailTrace.detail}
-                </p>
-                {guardrailTrace.etherscanUrl && (
-                  <a
-                    href={guardrailTrace.etherscanUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 underline"
-                  >
-                    View on Sepolia Etherscan <ArrowUpRight className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* ENSv2 Identity & Hedera x402 P&L */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                ENSv2 Identity & Hedera x402 P&amp;L
-              </h3>
-              <form onSubmit={handleResolveEns} className="mt-2 flex gap-2">
-                <input
-                  type="text"
-                  value={ensInput}
-                  onChange={(e) => setEnsInput(e.target.value)}
-                  placeholder="sentinelyield.eth"
-                  className="flex-1 rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-xs focus:border-emerald-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={ensLoading}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                >
-                  {ensLoading ? "..." : "Resolve"}
-                </button>
-              </form>
-              {ensResult && (
-                <div className="mt-2 rounded border border-slate-200 bg-slate-50 p-2 font-mono text-[11px]">
-                  <div>
-                    <span className="text-slate-500">{ensResult.ensName}:</span>{" "}
-                    {ensResult.resolvedAddress || "Not yet claimed on Sepolia"}
-                  </div>
-                  {ensResult.records?.maxTvlDropPct && (
-                    <div className="text-emerald-700">
-                      Policy: drop ≤{ensResult.records.maxTvlDropPct}% / {ensResult.records.windowSec}s
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="border-t border-slate-200 pt-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700">
-                  Hedera x402 Settlement (Real Testnet)
-                </span>
-                {pnlSummary && (
-                  <span
-                    className={`font-mono text-xs font-bold ${
-                      pnlSummary.isProfitable ? "text-emerald-700" : "text-rose-600"
-                    }`}
-                  >
-                    Net {pnlSummary.netProfitHbar >= 0 ? "+" : ""}
-                    {pnlSummary.netProfitHbar.toFixed(4)} HBAR
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={() => void handleX402AutoPay()}
-                disabled={busyAction !== null}
-                className="mt-2 w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
-              >
-                {busyAction === "x402"
-                  ? "Settling HTTP 402 via ExactHederaScheme..."
-                  : "Settle Paid x402 Protection Call (0.25 HBAR)"}
-              </button>
-              {ledger.length > 0 && (
-                <div className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-[10px]">
-                  {ledger.slice(0, 4).map((row) => (
-                    <div key={row.id} className="flex items-center justify-between text-slate-600">
-                      <span className="truncate pr-2">{row.description}</span>
-                      <span
-                        className={
-                          row.amountHbar >= 0 ? "text-emerald-700 shrink-0" : "text-rose-600 shrink-0"
-                        }
-                      >
-                        {row.amountHbar >= 0 ? `+${row.amountHbar}` : row.amountHbar} HBAR
+                      <span className="text-[15px] font-semibold text-[#1e7e48] tabular-nums">
+                        {(pool.apyBps / 100).toFixed(2)}%
                       </span>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="flex items-center justify-between text-[12px] tabular-nums">
+                      <span className="text-[#5c5c62]">
+                        Cash: {formatCash(pool.availableLiquidity)} {pool.symbol}
+                      </span>
+                      {pool.userStaked > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleWithdrawPool(pool.poolId)}
+                          className="h-7 px-3 rounded-full border border-[#c41e3a] text-[#c41e3a] font-medium"
+                        >
+                          Withdraw
+                        </button>
+                      ) : pool.stakeSupported && pool.severity !== "CRITICAL" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleStakePool(pool.poolId)}
+                          className="h-7 px-3 rounded-full bg-[#1d1d1f] text-[#ffffff] font-medium"
+                        >
+                          Invest
+                        </button>
+                      ) : (
+                        <span className="text-[#6e6e73]">
+                          {pool.severity === "CRITICAL" ? "Skipped" : "View Only"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
-        </section>
+        )}
+
+        {/* SAFETY & PROOFS TAB — Plain-English Verification for Judges & Curious Users */}
+        {activeTab === "safety" && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+                Safety Controls &amp; Public Proofs
+              </h1>
+              <p className="text-[14px] text-[#5c5c62] mt-1">
+                Every safety rule, wallet permission, and fee receipt is verifiable directly on the
+                Ethereum Sepolia and Hedera blockchains.
+              </p>
+            </div>
+
+            <EnsGuardrailPanel
+              ensInput={ensInput}
+              onChangeEnsInput={setEnsInput}
+              onResolveEns={handleResolveEns}
+              ensLoading={ensLoading}
+              ensResult={ensResult}
+              bloxchainAccount={bloxchainAccount}
+              guardrailTrace={guardrailTrace}
+              onTestGuardrail={(m) => void handleBloxchainTest(m)}
+              monitorEvents={monitorEvents}
+              scanCount={scanCount}
+              agentOnline={agentOnline}
+              busyAction={busyAction}
+            />
+
+            <HederaLedgerPanel
+              ledger={ledger}
+              pnlSummary={pnlSummary}
+              onRunX402AutoPay={() => void handleX402AutoPay()}
+              busyAction={busyAction}
+            />
+          </div>
+        )}
       </main>
+
+      <footer className="border-t border-[#e5e5ea] bg-[#ffffff] mt-auto">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e73]">
+          <span>SentinelYield · Automated Yield &amp; Protection</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[#1d1d1f]"
+            >
+              Sepolia Wallet
+            </a>
+            <a
+              href={`https://hashscan.io/testnet/account/${hederaAccount}`}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[#1d1d1f]"
+            >
+              Hedera Wallet ({hederaAccount})
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

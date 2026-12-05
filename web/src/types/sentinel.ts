@@ -1,26 +1,41 @@
-export type WorkspaceTab = "console" | "telemetry" | "guardrails" | "tour";
+export type WorkspaceTab = "overview" | "vaults" | "safety";
 
-export interface PoolRow {
+export interface LivePool {
   poolId: string;
   poolName: string;
+  protocol: string;
+  symbol: string;
   chain: string;
   address: string;
-  apyBps: number;
+  tokenAddress: string;
+  aTokenAddress?: string;
+  decimals: number;
+  isActive: boolean;
+  isFrozen: boolean;
+  stakeSupported: boolean;
+  userStaked: number;
   availableLiquidity: number;
-  peakTvlInWindow: number;
+  totalAssets: number;
   utilizationBps: number;
-  tvlDropPct: number;
+  apyBps: number;
   severity: "SAFE" | "WARNING" | "CRITICAL";
-  targetWeightPct: number;
-  targetAmount: number;
+  riskAdjustedScore: number;
   reason: string;
+  peakTvlInWindow?: number;
+  tvlDropPct?: number;
 }
 
-export interface BonzoMarket {
-  symbol: string;
-  tokenAddress: string;
-  supplyApyPct: number;
-  utilizationPct: number;
+export interface MonitorEvent {
+  id: string;
+  timestampMs: number;
+  type: "SCAN" | "STAKE" | "WITHDRAW" | "ANOMALY_ALERT" | "AUTO_EMERGENCY_EXIT";
+  poolId?: string;
+  poolName?: string;
+  message: string;
+  txHash?: string;
+  etherscanUrl?: string;
+  hcsSequenceNumber?: string;
+  hcsHashscanUrl?: string;
 }
 
 export interface EnsResolution {
@@ -50,18 +65,17 @@ export interface LedgerRow {
   hashscanUrl?: string;
 }
 
+export interface PnlSummary {
+  totalRevenueHbar: number;
+  totalCostHbar: number;
+  netProfitHbar: number;
+  isProfitable: boolean;
+}
+
 export interface GuardrailTrace {
   kind: "ALLOWED" | "REJECTED";
   title: string;
   detail: string;
-  selector?: string;
-  target?: string;
   etherscanUrl?: string;
   timestamp: string;
-}
-
-export interface TvlPoint {
-  minuteOffset: string;
-  poolA: number;
-  poolB: number;
 }

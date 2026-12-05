@@ -1,227 +1,174 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import type { TvlPoint } from "@/types/sentinel";
+import React from "react";
+import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
+import type { LivePool } from "@/types/sentinel";
 
-interface TvlVelocityChartProps {
-  points: TvlPoint[];
-  thresholdUsd: number;
-  poolBCritical: boolean;
+interface TopVaultsPreviewProps {
+  pools: LivePool[];
+  loading: boolean;
+  onStakePool: (poolId: string) => void;
+  onWithdrawPool: (poolId: string) => void;
+  onSeeAll: () => void;
+  busyAction: string | null;
+}
+
+function formatCash(num: number): string {
+  if (!Number.isFinite(num)) return "0";
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  if (num >= 1) return num.toFixed(2);
+  return "0";
 }
 
 export function TvlVelocityChart({
-  points,
-  thresholdUsd,
-  poolBCritical,
-}: TvlVelocityChartProps) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  pools,
+  loading,
+  onStakePool,
+  onWithdrawPool,
+  onSeeAll,
+  busyAction,
+}: TopVaultsPreviewProps) {
+  const featured = [...pools]
+    .sort((a, b) => {
+      if ((b.userStaked > 0) !== (a.userStaked > 0)) return b.userStaked - a.userStaked;
+      if ((a.severity === "CRITICAL") !== (b.severity === "CRITICAL")) {
+        return a.severity === "CRITICAL" ? 1 : -1;
+      }
+      return b.riskAdjustedScore - a.riskAdjustedScore || b.apyBps - a.apyBps;
+    })
+    .slice(0, 5);
 
-  const width = 680;
-  const height = 236;
-  const padL = 56;
-  const padR = 20;
-  const padT = 26;
-  const padB = 30;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  if (loading && featured.length === 0) {
+    return (
+      <div className="py-10 text-center text-[14px] text-[#5c5c62]">
+        Checking live savings vaults across networks...
+      </div>
+    );
+  }
 
-  const yTicks = [0, 5000, 10000, 15000, 20000, 25000];
-  const maxY = 25000;
-
-  const coords = useMemo(() => {
-    const count = Math.max(1, points.length - 1);
-    return points.map((pt, i) => {
-      const x = padL + (i / count) * plotW;
-      const yA = padT + plotH - (Math.min(maxY, pt.poolA) / maxY) * plotH;
-      const yB = padT + plotH - (Math.min(maxY, pt.poolB) / maxY) * plotH;
-      return { ...pt, x, yA, yB };
-    });
-  }, [points, plotH, plotW]);
-
-  const pathA = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.yA.toFixed(1)}`).join(" ");
-  const pathB = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.yB.toFixed(1)}`).join(" ");
-  const tripwireY = padT + plotH - (thresholdUsd / maxY) * plotH;
-
-  const activePoint = hoverIdx !== null && coords[hoverIdx] ? coords[hoverIdx] : null;
-  const lastPoint = coords[coords.length - 1];
+  if (featured.length === 0) {
+    return (
+      <div className="py-10 text-center text-[14px] text-[#5c5c62]">
+        No vaults loaded yet. Click Refresh Rates at the top right.
+      </div>
+    );
+  }
 
   return (
-    <div className="relative">
-      {/* Header Legend (swatches match line marks) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="flex flex-wrap items-center gap-4 text-[12px] text-[#5c5c62]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-3 h-0.5 bg-[#0071e3]" />
-            <span>Pool B (High Yield)</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-3 h-0.5 bg-[#1d1d1f]" />
-            <span>Pool A (Safe Reserve)</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-3 border-t border-dashed border-[#c41e3a]" />
-            <span>50% Tripwire (${(thresholdUsd / 1000).toFixed(0)}k)</span>
-          </span>
-        </div>
-        <span className="text-[12px] text-[#6e6e73] tabular-nums">10-minute rolling window</span>
-      </div>
+    <div className="space-y-4">
+      <div className="divide-y divide-[#efeff4]">
+        {featured.map((pool) => {
+          const apyPct = pool.apyBps / 100;
+          const fullnessPct = Math.min(100, pool.utilizationBps / 100);
+          const isRisky = pool.severity === "CRITICAL";
+          const isWarning = pool.severity === "WARNING";
 
-      <div className="relative">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-auto block select-none"
-          role="img"
-          aria-label="10-minute pool liquidity velocity chart comparing Pool A and Pool B against the 50 percent tripwire threshold"
-          onMouseLeave={() => setHoverIdx(null)}
-        >
-          {/* Horizontal gridlines + round Y ticks */}
-          {yTicks.map((tick) => {
-            const y = padT + plotH - (tick / maxY) * plotH;
-            return (
-              <g key={tick}>
-                <line
-                  x1={padL}
-                  x2={width - padR}
-                  y1={y}
-                  y2={y}
-                  stroke={tick === 0 ? "#d2d2d7" : "#ebebf0"}
-                  strokeWidth={tick === 0 ? 1.5 : 1}
-                />
-                <text
-                  x={padL - 10}
-                  y={y + 4}
-                  textAnchor="end"
-                  fontSize="11"
-                  fill="#6e6e73"
-                  className="tabular-nums"
-                >
-                  ${tick === 0 ? "0" : `${tick / 1000}k`}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* 50% Tripwire Reference Line */}
-          <line
-            x1={padL}
-            x2={width - padR}
-            y1={tripwireY}
-            y2={tripwireY}
-            stroke="#c41e3a"
-            strokeWidth={1.25}
-            strokeDasharray="4 4"
-          />
-
-          {/* Pool A Line */}
-          <path
-            d={pathA}
-            fill="none"
-            stroke="#1d1d1f"
-            strokeWidth={2}
-            strokeLinejoin="miter"
-          />
-
-          {/* Pool B Line */}
-          <path
-            d={pathB}
-            fill="none"
-            stroke={poolBCritical ? "#c41e3a" : "#0071e3"}
-            strokeWidth={2.25}
-            strokeLinejoin="miter"
-          />
-
-          {/* Event Annotation when Pool B triggers the 50%-in-10m circuit breaker */}
-          {poolBCritical && lastPoint && (
-            <g>
-              <line
-                x1={lastPoint.x}
-                x2={lastPoint.x}
-                y1={padT}
-                y2={lastPoint.yB}
-                stroke="#c41e3a"
-                strokeWidth={1}
-              />
-              <circle cx={lastPoint.x} cy={lastPoint.yB} r={4} fill="#c41e3a" />
-              <text
-                x={lastPoint.x - 8}
-                y={padT + 10}
-                textAnchor="end"
-                fontSize="11"
-                fontWeight="600"
-                fill="#c41e3a"
-              >
-                Pool B −60% · Auto-withdrawn
-              </text>
-            </g>
-          )}
-
-          {/* Hover vertical guide & point dots */}
-          {activePoint && (
-            <g>
-              <line
-                x1={activePoint.x}
-                x2={activePoint.x}
-                y1={padT}
-                y2={padT + plotH}
-                stroke="#d2d2d7"
-                strokeWidth={1}
-              />
-              <circle cx={activePoint.x} cy={activePoint.yA} r={4} fill="#1d1d1f" />
-              <circle
-                cx={activePoint.x}
-                cy={activePoint.yB}
-                r={4}
-                fill={poolBCritical ? "#c41e3a" : "#0071e3"}
-              />
-            </g>
-          )}
-
-          {/* Flat X axis labels */}
-          {coords.map((c, idx) => (
-            <text
-              key={c.minuteOffset}
-              x={c.x}
-              y={height - 8}
-              textAnchor={idx === 0 ? "start" : idx === coords.length - 1 ? "end" : "middle"}
-              fontSize="11"
-              fill="#6e6e73"
-              className="tabular-nums"
+          return (
+            <div
+              key={pool.poolId}
+              className="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
-              {c.minuteOffset}
-            </text>
-          ))}
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[15px] font-semibold text-[#1d1d1f]">
+                    {pool.symbol} Vault
+                  </span>
+                  <span className="text-[13px] text-[#5c5c62]">via {pool.protocol}</span>
+                  {pool.userStaked > 0 && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#1d1d1f] text-[#ffffff] text-[12px] font-medium">
+                      Your Money Inside
+                    </span>
+                  )}
+                  {isRisky ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium">
+                      <ShieldAlert className="w-3 h-3" />
+                      Skipped (Too Full)
+                    </span>
+                  ) : isWarning ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fffbeb] text-[#92400e] text-[12px] font-medium">
+                      <AlertTriangle className="w-3 h-3" />
+                      Watch Closely
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Safe
+                    </span>
+                  )}
+                </div>
 
-          {/* Invisible hover hit targets */}
-          {coords.map((c, idx) => {
-            const bandW = plotW / coords.length;
-            return (
-              <rect
-                key={c.minuteOffset}
-                x={c.x - bandW / 2}
-                y={padT}
-                width={bandW}
-                height={plotH}
-                fill="transparent"
-                onMouseEnter={() => setHoverIdx(idx)}
-              />
-            );
-          })}
-        </svg>
+                <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#5c5c62] tabular-nums">
+                  <span>
+                    Cash available: <strong className="text-[#1d1d1f]">{formatCash(pool.availableLiquidity)} {pool.symbol}</strong>
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span>How full:</span>
+                    <span className="w-16 h-1.5 rounded-full bg-[#e8e8ed] overflow-hidden inline-block">
+                      <span
+                        className={`block h-full ${
+                          fullnessPct >= 95
+                            ? "bg-[#c41e3a]"
+                            : fullnessPct >= 80
+                              ? "bg-[#92400e]"
+                              : "bg-[#0071e3]"
+                        }`}
+                        style={{ width: `${fullnessPct}%` }}
+                      />
+                    </span>
+                    <strong className="text-[#1d1d1f]">{fullnessPct.toFixed(0)}%</strong>
+                  </span>
+                </div>
+              </div>
 
-        {activePoint && (
-          <div className="mt-2 px-3 py-1.5 rounded-lg bg-[#f5f5f7] border border-[#e5e5ea] flex flex-wrap items-center justify-between gap-3 text-[12px] tabular-nums">
-            <span className="font-medium text-[#1d1d1f]">{activePoint.minuteOffset}</span>
-            <div className="flex items-center gap-4">
-              <span className="text-[#1d1d1f]">
-                Pool A: <strong>${activePoint.poolA.toLocaleString()}</strong>
-              </span>
-              <span className={poolBCritical ? "text-[#c41e3a]" : "text-[#0071e3]"}>
-                Pool B: <strong>${activePoint.poolB.toLocaleString()}</strong>
-              </span>
+              <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                <div className="text-left sm:text-right tabular-nums">
+                  <div className="text-[18px] font-semibold text-[#1e7e48]">
+                    {apyPct.toFixed(2)}%
+                  </div>
+                  <div className="text-[12px] text-[#6e6e73]">yearly return</div>
+                </div>
+
+                {pool.userStaked > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => onWithdrawPool(pool.poolId)}
+                    disabled={busyAction !== null}
+                    className="h-9 px-4 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[13px] font-medium transition-colors disabled:opacity-50"
+                  >
+                    Withdraw
+                  </button>
+                ) : pool.stakeSupported && !isRisky ? (
+                  <button
+                    type="button"
+                    onClick={() => onStakePool(pool.poolId)}
+                    disabled={busyAction !== null}
+                    className="h-9 px-4 rounded-full bg-[#1d1d1f] text-[#ffffff] hover:bg-[#333336] text-[13px] font-medium transition-colors disabled:opacity-50"
+                  >
+                    Invest
+                  </button>
+                ) : (
+                  <span className="h-9 px-3 inline-flex items-center rounded-full bg-[#f5f5f7] text-[#6e6e73] text-[13px]">
+                    {isRisky ? "Blocked" : "View Only"}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })}
       </div>
+
+      {pools.length > 5 && (
+        <div className="pt-2 border-t border-[#efeff4] flex justify-end">
+          <button
+            type="button"
+            onClick={onSeeAll}
+            className="text-[13px] font-medium text-[#0066cc] hover:underline"
+          >
+            See all {pools.length} vaults &rarr;
+          </button>
+        </div>
+      )}
     </div>
   );
 }
