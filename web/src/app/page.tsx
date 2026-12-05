@@ -1,106 +1,30 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AllocationSplitBar } from "@/components/AllocationSplitBar";
+import { AppleNav } from "@/components/AppleNav";
+import { AppleProductTour } from "@/components/AppleProductTour";
+import { EnsGuardrailPanel } from "@/components/EnsGuardrailPanel";
+import { HederaLedgerPanel } from "@/components/HederaLedgerPanel";
+import { TvlVelocityChart } from "@/components/TvlVelocityChart";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowUpRight,
-  CheckCircle2,
-  Coins,
-  Lock,
-  RefreshCw,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
-
-interface PoolRow {
-  poolId: string;
-  poolName: string;
-  chain: string;
-  address: string;
-  apyBps: number;
-  availableLiquidity: number;
-  peakTvlInWindow: number;
-  utilizationBps: number;
-  tvlDropPct: number;
-  severity: "SAFE" | "WARNING" | "CRITICAL";
-  targetWeightPct: number;
-  targetAmount: number;
-  reason: string;
-}
-
-interface BonzoMarket {
-  symbol: string;
-  tokenAddress: string;
-  supplyApyPct: number;
-  utilizationPct: number;
-}
-
-interface EnsResolution {
-  ensName: string;
-  resolvedAddress: string | null;
-  universalResolver: string;
-  resolvedLive: boolean;
-  error?: string;
-  records?: {
-    agentType: string | null;
-    maxTvlDropPct: number | null;
-    windowSec: number | null;
-    x402Endpoint: string | null;
-    bloxchainAccount: string | null;
-    hederaAccount: string | null;
-    description: string | null;
-  };
-}
-
-interface LedgerRow {
-  id: string;
-  timestamp: string;
-  kind: string;
-  amountHbar: number;
-  description: string;
-  status: string;
-  hashscanUrl?: string;
-}
-
-const INITIAL_POOLS: PoolRow[] = [
-  {
-    poolId: "sepolia-pool-a",
-    poolName: "Safe Yield Lending Pool (Pool A)",
-    chain: "Sepolia",
-    address: "Whitelisted via Bloxchain",
-    apyBps: 680,
-    availableLiquidity: 20000,
-    peakTvlInWindow: 20000,
-    utilizationBps: 3200,
-    tvlDropPct: 0,
-    severity: "SAFE",
-    targetWeightPct: 31.9,
-    targetAmount: 3190,
-    reason: "Healthy liquidity and stable utilization",
-  },
-  {
-    poolId: "sepolia-pool-b",
-    poolName: "High-Yield Variable Pool (Pool B)",
-    chain: "Sepolia",
-    address: "Whitelisted via Bloxchain",
-    apyBps: 1450,
-    availableLiquidity: 20000,
-    peakTvlInWindow: 20000,
-    utilizationBps: 4500,
-    tvlDropPct: 0,
-    severity: "SAFE",
-    targetWeightPct: 68.1,
-    targetAmount: 6810,
-    reason: "Healthy liquidity and stable utilization",
-  },
-];
+  BASELINE_TVL_SERIES,
+  BonzoMarket,
+  EnsResolution,
+  GuardrailTrace,
+  INITIAL_POOLS,
+  LedgerRow,
+  PoolRow,
+  TvlPoint,
+  WorkspaceTab,
+} from "@/types/sentinel";
 
 export default function SentinelYieldConsole() {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("console");
   const [capitalUsdc, setCapitalUsdc] = useState<number>(10000);
   const [pools, setPools] = useState<PoolRow[]>(INITIAL_POOLS);
+  const [tvlSeries, setTvlSeries] = useState<TvlPoint[]>(BASELINE_TVL_SERIES);
   const [bonzoMarkets, setBonzoMarkets] = useState<BonzoMarket[]>([]);
   const [hederaAccount, setHederaAccount] = useState<string>("0.0.11073932");
   const [hederaBalance, setHederaBalance] = useState<string | null>(null);
@@ -108,22 +32,17 @@ export default function SentinelYieldConsole() {
     "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400"
   );
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [ensInput, setEnsInput] = useState<string>("");
   const [ensResult, setEnsResult] = useState<EnsResolution | null>(null);
   const [ensLoading, setEnsLoading] = useState<boolean>(false);
 
-  const [guardrailTrace, setGuardrailTrace] = useState<{
-    kind: "ALLOWED" | "REJECTED";
-    title: string;
-    detail: string;
-    timestamp: string;
-  } | null>(null);
-
+  const [guardrailTrace, setGuardrailTrace] = useState<GuardrailTrace | null>(null);
   const [ledger, setLedger] = useState<LedgerRow[]>([
     {
       id: "init-1",
-      timestamp: new Date().toISOString(),
+      timestamp: "2026-12-05T17:30:00.000Z",
       kind: "REVENUE_X402_FEE",
       amountHbar: 0.25,
       description: "x402 strategy protection subscription settled",
@@ -131,7 +50,7 @@ export default function SentinelYieldConsole() {
     },
     {
       id: "init-2",
-      timestamp: new Date().toISOString(),
+      timestamp: "2026-12-05T17:30:05.000Z",
       kind: "COST_X402_ORACLE",
       amountHbar: -0.02,
       description: "x402 risk-oracle telemetry & inference cycle",
@@ -151,6 +70,7 @@ export default function SentinelYieldConsole() {
       if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
       setSepoliaBalance(data.sepoliaEthBalance ?? null);
       if (Array.isArray(data.bonzoMarkets)) setBonzoMarkets(data.bonzoMarkets);
+      if (data.fetchedAt) setLastSyncedAt(data.fetchedAt);
     } catch {
       // keep existing UI state
     }
@@ -177,7 +97,6 @@ export default function SentinelYieldConsole() {
     setBusyAction("drain");
     const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
 
-    // Try live local agent first; fall back to deterministic local mirror when running standalone on Vercel
     try {
       const res = await fetch(`${agentUrl}/api/simulate/drain`, {
         method: "POST",
@@ -203,14 +122,29 @@ export default function SentinelYieldConsole() {
           };
         });
         setPools(nextPools);
+        const poolBNow = nextPools.find((p) => p.poolId === "sepolia-pool-b")?.availableLiquidity ?? 8000;
+        const poolANow = nextPools.find((p) => p.poolId === "sepolia-pool-a")?.availableLiquidity ?? 20000;
+        setTvlSeries((prev) => [
+          ...prev.slice(0, -1),
+          { minuteOffset: "Now", poolA: poolANow, poolB: poolBNow },
+        ]);
         if (data.audit) {
           setLedger((prev) => [data.audit, ...prev]);
         }
+        setGuardrailTrace({
+          kind: "ALLOWED",
+          title: "Bloxchain Allowed: emergencyWithdraw() on Pool B -> deposit() on Pool A",
+          detail:
+            "GuardController verified Pool B & Pool A are whitelisted targets. Rescued remaining liquidity within policy.",
+          selector: "0xdb2e21bc",
+          target: "GuardedYieldPool (Pool B -> Pool A)",
+          timestamp: new Date().toISOString(),
+        });
         setBusyAction(null);
         return;
       }
     } catch {
-      // fallback below
+      // fallback below when standalone on Vercel
     }
 
     setPools((prev) =>
@@ -235,6 +169,7 @@ export default function SentinelYieldConsole() {
         };
       })
     );
+    setTvlSeries((prev) => [...prev.slice(0, -1), { minuteOffset: "Now", poolA: 20000, poolB: 8000 }]);
     setLedger((prev) => [
       {
         id: `rescue-${Date.now()}`,
@@ -252,6 +187,8 @@ export default function SentinelYieldConsole() {
       title: "Bloxchain Allowed: emergencyWithdraw() on Pool B -> deposit() on Pool A",
       detail:
         "GuardController verified Pool B & Pool A are whitelisted targets. Rescued liquidity within policy.",
+      selector: "0xdb2e21bc",
+      target: "GuardedYieldPool (Pool B -> Pool A)",
       timestamp: new Date().toISOString(),
     });
     setBusyAction(null);
@@ -264,6 +201,7 @@ export default function SentinelYieldConsole() {
         targetAmount: Number(((capitalUsdc * p.targetWeightPct) / 100).toFixed(2)),
       }))
     );
+    setTvlSeries(BASELINE_TVL_SERIES);
   };
 
   const handleX402Scan = async () => {
@@ -296,7 +234,9 @@ export default function SentinelYieldConsole() {
         kind: "ALLOWED",
         title: "Bloxchain GuardController: ALLOWED deposit(uint256) on Whitelisted Pool A",
         detail:
-          "RuntimeRBAC confirmed AGENT_ROLE + GuardController verified target Pool A & selector 0xb6b55f25 are permitted on-chain.",
+          "RuntimeRBAC confirmed AGENT_ROLE + GuardController verified Pool A and selector 0xb6b55f25 are permitted on-chain.",
+        selector: "0xb6b55f25",
+        target: "Safe Yield Lending Pool (Pool A)",
         timestamp: new Date().toISOString(),
       });
     } else {
@@ -304,7 +244,9 @@ export default function SentinelYieldConsole() {
         kind: "REJECTED",
         title: "Bloxchain GuardController: REVERTED unauthorized transfer() to 0xdead...beef",
         detail:
-          "On-chain rejection: target address 0xdead...beef and ERC20 transfer selector are NOT in GuardController whitelist. Agent cannot steal or misroute funds.",
+          "On-chain rejection: target address 0xdead...beef and ERC20 transfer selector are NOT in GuardController whitelist. Agent cannot misroute funds.",
+        selector: "0xa9059cbb",
+        target: "0xdead...beef (Unapproved)",
         timestamp: new Date().toISOString(),
       });
     }
@@ -331,457 +273,421 @@ export default function SentinelYieldConsole() {
     };
   }, [ledger]);
 
-  const anyCritical = pools.some((p) => p.severity === "CRITICAL");
+  const poolBCritical = pools.some((p) => p.severity === "CRITICAL");
+
+  const renderPoolTableCard = () => (
+    <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
+      <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
+            Monitored Yield Pools
+          </h2>
+          <p className="text-[13px] text-[#5c5c62] mt-0.5">
+            Real-time health &amp; capital allocation across whitelisted Sepolia pools.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSimulateDrain}
+            disabled={busyAction !== null}
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#c41e3a] text-[#ffffff] text-[13px] font-medium hover:bg-[#a61830] transition-colors disabled:opacity-50"
+          >
+            <ShieldAlert className="w-3.5 h-3.5" />
+            Simulate 60% Drain
+          </button>
+          <button
+            type="button"
+            onClick={handleResetPools}
+            className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#f5f5f7] border border-[#d2d2d7] text-[13px] font-medium text-[#1d1d1f] hover:bg-[#e8e8ed] transition-colors"
+          >
+            <RefreshCw className="w-3 h-3" />
+            Reset
+          </button>
+        </div>
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block">
+        <table className="w-full text-left border-collapse text-[13px]">
+          <thead>
+            <tr className="border-b border-[#e5e5ea] text-[13px] text-[#6e6e73]">
+              <th className="py-2.5 px-5 font-normal">Pool</th>
+              <th className="py-2.5 px-3 text-right font-normal">APY</th>
+              <th className="py-2.5 px-3 text-right font-normal">Available TVL</th>
+              <th className="py-2.5 px-3 text-right font-normal">10m Drop</th>
+              <th className="py-2.5 px-3 text-right font-normal">Allocation</th>
+              <th className="py-2.5 px-5 text-right font-normal">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#efeff4]">
+            {pools.map((pool) => {
+              const isCrit = pool.severity === "CRITICAL";
+              const allocUsd = (capitalUsdc * pool.targetWeightPct) / 100;
+              return (
+                <tr key={pool.poolId} className={isCrit ? "bg-[#fff8f9]" : "bg-[#ffffff]"}>
+                  <td className="py-3.5 px-5">
+                    <div className="font-medium text-[#1d1d1f]">{pool.poolName}</div>
+                    <div className="text-[13px] text-[#5c5c62] mt-0.5">{pool.reason}</div>
+                  </td>
+                  <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
+                    {(pool.apyBps / 100).toFixed(2)}%
+                  </td>
+                  <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
+                    ${pool.availableLiquidity.toLocaleString()}
+                  </td>
+                  <td
+                    className={`py-3.5 px-3 text-right tabular-nums font-medium ${
+                      pool.tvlDropPct >= 50 ? "text-[#c41e3a]" : "text-[#1d1d1f]"
+                    }`}
+                  >
+                    {pool.tvlDropPct.toFixed(1)}%
+                  </td>
+                  <td className="py-3.5 px-3 text-right tabular-nums">
+                    <div className="font-medium text-[#1d1d1f]">
+                      {pool.targetWeightPct.toFixed(1)}%
+                    </div>
+                    <div className="text-[12px] text-[#6e6e73]">
+                      ${allocUsd.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-5 text-right">
+                    {isCrit ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[11px] font-medium whitespace-nowrap">
+                        <AlertTriangle className="w-3 h-3" />
+                        Exited
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium whitespace-nowrap">
+                        <ShieldCheck className="w-3 h-3" />
+                        Safe
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Mobile 2-line Card List (Zero horizontal scroll) */}
+      <div className="md:hidden divide-y divide-[#efeff4]">
+        {pools.map((pool) => {
+          const isCrit = pool.severity === "CRITICAL";
+          const allocUsd = (capitalUsdc * pool.targetWeightPct) / 100;
+          return (
+            <div key={pool.poolId} className={`px-5 py-3.5 space-y-1.5 ${isCrit ? "bg-[#fff8f9]" : ""}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[14px] font-medium text-[#1d1d1f]">{pool.poolName}</span>
+                {isCrit ? (
+                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[11px] font-medium">
+                    <AlertTriangle className="w-3 h-3" />
+                    Exited
+                  </span>
+                ) : (
+                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium">
+                    <ShieldCheck className="w-3 h-3" />
+                    Safe
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5c5c62] tabular-nums">
+                <span>
+                  APY {(pool.apyBps / 100).toFixed(2)}% · TVL ${pool.availableLiquidity.toLocaleString()} · Drop{" "}
+                  {pool.tvlDropPct.toFixed(1)}%
+                </span>
+                <span className="font-medium text-[#1d1d1f]">
+                  {pool.targetWeightPct.toFixed(1)}% ($
+                  {allocUsd.toLocaleString(undefined, { maximumFractionDigits: 0 })})
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Shell Bar */}
-      <header className="bg-white border-b border-[#E2E5E0] px-6 py-3">
-        <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            {/* Custom SentinelYield SVG Mark */}
-            <svg
-              width="28"
-              height="28"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <path
-                d="M14 2L24 6.2V13.4C24 19.6 19.7 24.8 14 26.5C8.3 24.8 4 19.6 4 13.4V6.2L14 2Z"
-                stroke="#0F172A"
-                strokeWidth="1.75"
-                fill="#EEF2FF"
-              />
-              <path
-                d="M8.5 14.5H11.2L13 10.5L15.2 17.5L17 14.5H19.5"
-                stroke="#1D4ED8"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+    <div className="min-h-screen flex flex-col bg-[#f5f5f7] text-[#1d1d1f]">
+      <AppleNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        sepoliaAccount={sepoliaAccount}
+        sepoliaBalance={sepoliaBalance}
+        hederaAccount={hederaAccount}
+        hederaBalance={hederaBalance}
+        onRunX402Scan={handleX402Scan}
+        busy={busyAction !== null}
+      />
+
+      {activeTab === "tour" ? (
+        <main className="flex-1">
+          <AppleProductTour
+            capitalUsdc={capitalUsdc}
+            onOpenConsole={() => setActiveTab("console")}
+            onSimulateFromTour={() => {
+              setActiveTab("console");
+              void handleSimulateDrain();
+            }}
+          />
+        </main>
+      ) : (
+        <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+          {/* Title & Finding Row */}
+          <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-[16px] font-semibold tracking-tight text-[#0F172A]">
-                  SentinelYield
-                </h1>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#F1F5F9] text-[#334155] border border-[#E2E5E0]">
-                  Agentic Markets · Classic
-                </span>
-              </div>
-              <p className="text-[12px] text-[#64748B]">
-                Autonomous multi-pool yield allocator &amp; 50%-in-10m exploit-defense agent
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[12px] font-mono">
-            <a
-              href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E5E0] hover:border-[#94A3B8] text-[#0F172A]"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1D4ED8]" />
-              Sepolia: {sepoliaAccount.slice(0, 6)}...{sepoliaAccount.slice(-4)}
-              {sepoliaBalance !== null && (
-                <span className="text-[#475569]">({sepoliaBalance} ETH)</span>
-              )}
-              <ArrowUpRight className="w-3 h-3 text-[#64748B]" />
-            </a>
-
-            <a
-              href={`https://hashscan.io/testnet/account/${hederaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#F8FAFC] border border-[#E2E5E0] hover:border-[#94A3B8] text-[#0F172A]"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#047857]" />
-              Hedera: {hederaAccount}
-              {hederaBalance !== null && (
-                <span className="text-[#475569]">({hederaBalance} HBAR)</span>
-              )}
-              <ArrowUpRight className="w-3 h-3 text-[#64748B]" />
-            </a>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 max-w-[1400px] w-full mx-auto px-6 py-5 space-y-5">
-        {/* ENSv2 Live Resolution Bar (Sepolia UniversalResolverV2) */}
-        <section className="bg-white border border-[#E2E5E0] rounded-lg p-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="min-w-[260px]">
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] font-semibold uppercase tracking-wider text-[#475569]">
-                  ENSv2 Agent Identity &amp; Policy Lookup (Sepolia)
-                </span>
-                <span className="text-[11px] font-mono text-[#64748B]">
-                  UniversalResolverV2: 0xeEeE...EeEe
-                </span>
-              </div>
-              <p className="text-[12px] text-[#64748B] mt-0.5">
-                Resolves any Sepolia `.eth` name live on-chain with zero hard-coded addresses.
+              <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#1d1d1f] leading-tight">
+                {activeTab === "console"
+                  ? "Portfolio & Exploit Defense"
+                  : activeTab === "telemetry"
+                  ? "Pool Liquidity & Velocity"
+                  : "Guardrails & ENSv2 Policy"}
+              </h1>
+              <p className="text-[14px] text-[#5c5c62] mt-1">
+                {poolBCritical
+                  ? "Tripwire fired: Pool B dropped 60.0% inside 10m; capital evacuated to Safe Pool A."
+                  : `All monitored pools healthy · Weighted return ${weightedApyPct.toFixed(
+                      2
+                    )}% APY across ${pools.length} Sepolia vaults.`}
               </p>
             </div>
 
-            <form onSubmit={handleResolveEns} className="flex items-center gap-2 flex-1 max-w-xl">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={ensInput}
-                  onChange={(e) => setEnsInput(e.target.value)}
-                  placeholder="Enter Sepolia ENSv2 agent name (e.g. sentinel.eth)"
-                  className="w-full pl-9 pr-3 py-1.5 text-[13px] font-mono bg-[#F8FAFC] border border-[#CBD5E1] rounded focus:outline-none focus:border-[#1D4ED8]"
-                />
-              </div>
+            <div className="flex items-center gap-3 text-[12px] text-[#6e6e73] tabular-nums">
+              {lastSyncedAt && (
+                <span>Synced {new Date(lastSyncedAt).toLocaleTimeString()}</span>
+              )}
               <button
-                type="submit"
-                disabled={ensLoading}
-                className="px-3.5 py-1.5 text-[13px] font-medium bg-[#1D4ED8] text-white rounded hover:bg-[#1E40AF] disabled:opacity-50"
+                type="button"
+                onClick={() => setActiveTab("tour")}
+                className="text-[#0066cc] font-medium hover:underline"
               >
-                {ensLoading ? "Resolving..." : "Resolve ENSv2"}
+                View Product Tour
               </button>
-            </form>
-          </div>
-
-          {ensResult && (
-            <div className="mt-3 pt-3 border-t border-[#E2E5E0] grid grid-cols-1 md:grid-cols-4 gap-3 text-[12px] font-mono">
-              <div>
-                <div className="text-[#64748B]">Resolved Name</div>
-                <div className="text-[#0F172A] font-medium">{ensResult.ensName}</div>
-              </div>
-              <div>
-                <div className="text-[#64748B]">Address (Sepolia)</div>
-                <div className="text-[#0F172A] truncate">
-                  {ensResult.resolvedAddress ?? "Not registered / no address record"}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#64748B]">ENSIP-26 Policy Records</div>
-                <div className="text-[#0F172A]">
-                  Drop: {ensResult.records?.maxTvlDropPct ?? "—"}% / Window:{" "}
-                  {ensResult.records?.windowSec ?? "—"}s
-                </div>
-              </div>
-              <div>
-                <div className="text-[#64748B]">Resolution Status</div>
-                <div
-                  className={
-                    ensResult.resolvedLive ? "text-[#047857] font-medium" : "text-[#B45309]"
-                  }
-                >
-                  {ensResult.resolvedLive
-                    ? "LIVE SEPOLIA RECORD"
-                    : ensResult.error || "No address bound yet"}
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* KPI Strip (Typography-forward, tabular numbers, no decorative tiles) */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-[#E2E5E0] rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-[#E2E5E0]">
-          <div className="p-4">
-            <div className="text-[12px] text-[#64748B]">Protected Principal (mUSDC)</div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <input
-                type="number"
-                min={100}
-                step={500}
-                value={capitalUsdc}
-                onChange={(e) => setCapitalUsdc(Math.max(0, Number(e.target.value)))}
-                className="w-32 text-[22px] font-semibold tabular-nums font-mono bg-transparent border-b border-dashed border-[#CBD5E1] focus:outline-none focus:border-[#1D4ED8]"
-              />
-              <span className="text-[12px] font-mono text-[#64748B]">USDC</span>
             </div>
           </div>
 
-          <div className="p-4">
-            <div className="text-[12px] text-[#64748B]">Exploit Tripwire Policy</div>
-            <div className="mt-1 text-[22px] font-semibold tabular-nums text-[#0F172A]">
-              &ge; 50% <span className="text-[14px] font-normal text-[#64748B]">drop / 10 min</span>
-            </div>
-            <div
-              className={`mt-0.5 text-[12px] font-medium ${
-                anyCritical ? "text-[#BE123C]" : "text-[#047857]"
-              }`}
-            >
-              {anyCritical ? "TRIPWIRE FIRED — AUTO-WITHDREW" : "Armed & Monitoring"}
-            </div>
-          </div>
-
-          <div className="p-4">
-            <div className="text-[12px] text-[#64748B]">Risk-Adjusted Portfolio APY</div>
-            <div className="mt-1 text-[22px] font-semibold tabular-nums text-[#0F172A]">
-              {weightedApyPct.toFixed(2)}%
-            </div>
-            <div className="mt-0.5 text-[12px] text-[#64748B]">
-              Dynamically reweighted by pool health
-            </div>
-          </div>
-
-          <div className="p-4">
-            <div className="text-[12px] text-[#64748B]">Agent Net P&amp;L (Hedera x402)</div>
-            <div className="mt-1 text-[22px] font-semibold tabular-nums text-[#047857]">
-              +{pnl.net.toFixed(4)} <span className="text-[14px] font-normal">HBAR</span>
-            </div>
-            <div className="mt-0.5 text-[12px] font-mono text-[#64748B] tabular-nums">
-              Rev {pnl.revenue.toFixed(2)} &minus; Cost {pnl.cost.toFixed(2)}
-            </div>
-          </div>
-        </section>
-
-        {/* Main 12-Col Operational Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left 7 Cols: Pool Monitor & Live Bonzo Finance Testnet Feed */}
-          <section className="lg:col-span-7 space-y-5">
-            <div className="bg-white border border-[#E2E5E0] rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#E2E5E0] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[#1D4ED8]" />
-                  <h2 className="text-[14px] font-semibold text-[#0F172A]">
-                    Monitored Yield Pools &amp; Autonomous Allocation
-                  </h2>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleSimulateDrain}
-                    disabled={busyAction !== null}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium rounded bg-[#BE123C] text-white hover:bg-[#9F1239] disabled:opacity-50"
-                  >
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    Simulate 60% Drain (Pool B)
-                  </button>
-                  <button
-                    onClick={handleResetPools}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[12px] font-medium rounded border border-[#CBD5E1] text-[#334155] hover:bg-[#F8FAFC]"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    Reset
-                  </button>
-                </div>
+          {/* Divided KPI Strip (1 container, 1px rules, tabular numerals, answer figure leads) */}
+          <section
+            aria-label="Portfolio headline metrics"
+            className="grid grid-cols-2 lg:grid-cols-4 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl divide-y lg:divide-y-0 lg:divide-x divide-[#efeff4]"
+          >
+            <div className="p-4 sm:p-5">
+              <div className="text-[13px] text-[#5c5c62]">Protected Principal</div>
+              <div className="mt-1.5 text-[22px] sm:text-[30px] font-semibold tracking-[-0.02em] text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
+                ${capitalUsdc.toLocaleString()}{" "}
+                <span className="text-[13px] font-normal text-[#6e6e73]">mUSDC</span>
               </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[#E2E5E0] text-[11px] font-medium text-[#64748B]">
-                      <th className="py-2.5 px-4">Pool</th>
-                      <th className="py-2.5 px-3 text-right">APY</th>
-                      <th className="py-2.5 px-3 text-right">TVL (Avail)</th>
-                      <th className="py-2.5 px-3 text-right">10m Drop</th>
-                      <th className="py-2.5 px-3 text-right">Alloc</th>
-                      <th className="py-2.5 px-4">State</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E5E0]">
-                    {pools.map((pool) => {
-                      const isCrit = pool.severity === "CRITICAL";
-                      return (
-                        <tr key={pool.poolId} className={isCrit ? "bg-[#FFF1F2]" : "bg-white"}>
-                          <td className="py-3 px-4">
-                            <div className="font-medium text-[#0F172A]">{pool.poolName}</div>
-                            <div className="text-[11px] text-[#64748B] mt-0.5">{pool.reason}</div>
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            {(pool.apyBps / 100).toFixed(2)}%
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            ${pool.availableLiquidity.toLocaleString()}
-                          </td>
-                          <td
-                            className={`py-3 px-3 text-right font-mono tabular-nums font-medium ${
-                              pool.tvlDropPct >= 50 ? "text-[#BE123C]" : "text-[#0F172A]"
-                            }`}
-                          >
-                            {pool.tvlDropPct.toFixed(1)}%
-                          </td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            <div>{pool.targetWeightPct.toFixed(1)}%</div>
-                            <div className="text-[11px] text-[#64748B]">
-                              ${((capitalUsdc * pool.targetWeightPct) / 100).toLocaleString()}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4">
-                            {isCrit ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#BE123C]">
-                                <AlertTriangle className="w-3.5 h-3.5" />
-                                EXITED
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#047857]">
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                SAFE
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="mt-1.5 text-[13px] text-[#6e6e73]">
+                Governed by Bloxchain BasicAccount
               </div>
             </div>
 
-            {/* Live Bonzo Finance Hedera Testnet Reserves */}
-            <div className="bg-white border border-[#E2E5E0] rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#E2E5E0] flex items-center justify-between">
-                <div>
-                  <h2 className="text-[14px] font-semibold text-[#0F172A]">
-                    Bonzo Finance Live Lending Markets (Hedera Testnet)
-                  </h2>
-                  <p className="text-[11px] text-[#64748B] font-mono">
-                    DataProvider: 0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024
-                  </p>
-                </div>
-                <button
-                  onClick={fetchLiveNetwork}
-                  className="text-[12px] text-[#1D4ED8] hover:underline inline-flex items-center gap-1"
-                >
-                  <RefreshCw className="w-3 h-3" />
-                  Refresh RPC
-                </button>
+            <div className="p-4 sm:p-5">
+              <div className="text-[13px] text-[#5c5c62]">Portfolio Yield</div>
+              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
+                {weightedApyPct.toFixed(2)}%{" "}
+                <span className="text-[13px] font-normal text-[#6e6e73]">APY</span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr className="border-b border-[#E2E5E0] text-[11px] font-medium text-[#64748B]">
-                      <th className="py-2 px-4">Asset</th>
-                      <th className="py-2 px-3">Token Address</th>
-                      <th className="py-2 px-3 text-right">Supply APY</th>
-                      <th className="py-2 px-4 text-right">Utilization</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E5E0]">
-                    {bonzoMarkets.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-4 px-4 text-[12px] text-[#64748B]">
-                          Fetching live reserves from Hedera Testnet JSON-RPC...
-                        </td>
-                      </tr>
-                    ) : (
-                      bonzoMarkets.map((m) => (
-                        <tr key={m.tokenAddress}>
-                          <td className="py-2.5 px-4 font-medium">{m.symbol}</td>
-                          <td className="py-2.5 px-3 font-mono text-[11px] text-[#64748B]">
-                            {m.tokenAddress.slice(0, 10)}...{m.tokenAddress.slice(-6)}
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#047857]">
-                            {m.supplyApyPct.toFixed(2)}%
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {m.utilizationPct.toFixed(2)}%
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+              <div className="mt-1.5 text-[13px] text-[#5c5c62] tabular-nums">
+                Est. +${((capitalUsdc * weightedApyPct) / 100).toFixed(0)}/yr
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="text-[13px] text-[#5c5c62]">Exploit Tripwire</div>
+              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
+                50% <span className="text-[13px] font-normal text-[#6e6e73]">/ 10 min</span>
+              </div>
+              <div
+                className={`mt-1.5 text-[13px] font-medium ${
+                  poolBCritical ? "text-[#c41e3a]" : "text-[#1e7e48]"
+                }`}
+              >
+                {poolBCritical ? "Triggered: Pool B exited" : "Armed & watching"}
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              <div className="text-[13px] text-[#5c5c62]">Agent Net P&amp;L</div>
+              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1e7e48] tabular-nums leading-none whitespace-nowrap">
+                +{pnl.net.toFixed(4)}{" "}
+                <span className="text-[13px] font-normal text-[#6e6e73]">HBAR</span>
+              </div>
+              <div className="mt-1.5 text-[13px] text-[#6e6e73] tabular-nums">
+                Rev {pnl.revenue.toFixed(2)} - Cost {pnl.cost.toFixed(2)}
               </div>
             </div>
           </section>
 
-          {/* Right 5 Cols: ParticleCS Guardrails & Hedera x402 / HCS */}
-          <section className="lg:col-span-5 space-y-5">
-            {/* ParticleCS Bloxchain Guardrails */}
-            <div className="bg-white border border-[#E2E5E0] rounded-lg p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#0F172A]" />
-                  <h2 className="text-[14px] font-semibold text-[#0F172A]">
-                    ParticleCS Bloxchain On-Chain Guardrails
-                  </h2>
-                </div>
-                <span className="text-[11px] font-mono text-[#64748B]">Sepolia (11155111)</span>
-              </div>
+          {/* CONSOLE VIEW */}
+          {activeTab === "console" && (
+            <div className="space-y-5">
+              {/* Row 1: Velocity Chart (7 cols) + Capital Allocation (5 cols) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                <section className="lg:col-span-7 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5 flex flex-col justify-between">
+                  <div>
+                    <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-1">
+                      10-Minute Liquidity Velocity &amp; Tripwire
+                    </h2>
+                    <p className="text-[13px] text-[#5c5c62] mb-4">
+                      Tracks rolling 10m peak TVL against the 50% emergency withdrawal floor.
+                    </p>
+                    <TvlVelocityChart
+                      points={tvlSeries}
+                      thresholdUsd={10000}
+                      poolBCritical={poolBCritical}
+                    />
+                  </div>
+                </section>
 
-              <div className="text-[12px] text-[#475569] bg-[#F8FAFC] border border-[#E2E5E0] rounded p-3 space-y-1 font-mono">
-                <div>
-                  <span className="text-[#047857] font-semibold">ALLOW:</span> deposit() /
-                  withdraw() / emergencyWithdraw() on Pool A &amp; Pool B
-                </div>
-                <div>
-                  <span className="text-[#BE123C] font-semibold">REJECT:</span> arbitrary
-                  transfer() or calls to non-whitelisted contracts
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => handleTestGuardrail("ALLOWED")}
-                  className="px-3 py-2 text-[12px] font-medium rounded border border-[#047857] text-[#047857] hover:bg-[#ECFDF5] inline-flex items-center justify-center gap-1.5"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Test Allowed Pool Tx
-                </button>
-                <button
-                  onClick={() => handleTestGuardrail("REJECTED")}
-                  className="px-3 py-2 text-[12px] font-medium rounded border border-[#BE123C] text-[#BE123C] hover:bg-[#FFF1F2] inline-flex items-center justify-center gap-1.5"
-                >
-                  <XCircle className="w-3.5 h-3.5" />
-                  Test Rejected Rogue Tx
-                </button>
-              </div>
-
-              {guardrailTrace && (
-                <div
-                  className={`p-3 rounded border text-[12px] ${
-                    guardrailTrace.kind === "ALLOWED"
-                      ? "bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]"
-                      : "bg-[#FFF1F2] border-[#FECDD3] text-[#9F1239]"
-                  }`}
-                >
-                  <div className="font-semibold">{guardrailTrace.title}</div>
-                  <div className="mt-1 opacity-90">{guardrailTrace.detail}</div>
-                </div>
-              )}
-            </div>
-
-            {/* Hedera x402 & Most Profitable Agent Feed */}
-            <div className="bg-white border border-[#E2E5E0] rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#E2E5E0] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Coins className="w-4 h-4 text-[#047857]" />
-                  <h2 className="text-[14px] font-semibold text-[#0F172A]">
-                    Hedera x402 &amp; HCS Audit Ledger
-                  </h2>
-                </div>
-                <button
-                  onClick={handleX402Scan}
-                  disabled={busyAction !== null}
-                  className="px-3 py-1 text-[12px] font-medium rounded bg-[#0F172A] text-white hover:bg-[#1E293B]"
-                >
-                  Run x402 Protection Scan
-                </button>
-              </div>
-
-              <div className="divide-y divide-[#E2E5E0] max-h-[310px] overflow-y-auto">
-                {ledger.map((row) => (
-                  <div key={row.id} className="px-4 py-2.5 flex items-start justify-between gap-3 text-[12px]">
+                <section className="lg:col-span-5 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5 flex flex-col justify-between gap-4">
+                  <div className="space-y-4">
                     <div>
-                      <div className="font-medium text-[#0F172A]">{row.description}</div>
-                      <div className="text-[11px] font-mono text-[#64748B] mt-0.5">
-                        {row.kind} · {new Date(row.timestamp).toLocaleTimeString()}
-                      </div>
+                      <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
+                        Autonomous Capital Allocator
+                      </h2>
+                      <p className="text-[13px] text-[#5c5c62] mt-0.5">
+                        Weights capital by risk-adjusted yield score; shifts 100% safe on breach.
+                      </p>
                     </div>
-                    <div
-                      className={`font-mono tabular-nums font-medium shrink-0 ${
-                        row.amountHbar >= 0 ? "text-[#047857]" : "text-[#475569]"
+
+                    <AllocationSplitBar
+                      capitalUsdc={capitalUsdc}
+                      onChangeCapital={setCapitalUsdc}
+                      pools={pools}
+                      weightedApyPct={weightedApyPct}
+                    />
+                  </div>
+
+                  <div className="pt-3 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] text-[#6e6e73]">
+                      {poolBCritical
+                        ? "Pool B excluded after 60% drop."
+                        : "Test emergency rescue live on-screen:"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={poolBCritical ? handleResetPools : handleSimulateDrain}
+                      disabled={busyAction !== null}
+                      className={`h-8 px-4 rounded-full text-[12px] font-medium transition-colors ${
+                        poolBCritical
+                          ? "bg-[#f5f5f7] text-[#1d1d1f] border border-[#d2d2d7] hover:bg-[#e8e8ed]"
+                          : "bg-[#c41e3a] text-[#ffffff] hover:bg-[#a61830]"
                       }`}
                     >
-                      {row.amountHbar >= 0 ? `+${row.amountHbar}` : row.amountHbar} HBAR
-                    </div>
+                      {poolBCritical ? "Restore Healthy Pools" : "Simulate 60% Drain (Pool B)"}
+                    </button>
                   </div>
-                ))}
+                </section>
               </div>
+
+              {/* Row 2: Monitored Yield Pools Table */}
+              {renderPoolTableCard()}
+
+              {/* Row 3: ENSv2 Identity + ParticleCS Bloxchain Guardrails */}
+              <EnsGuardrailPanel
+                ensInput={ensInput}
+                onChangeEnsInput={setEnsInput}
+                onResolveEns={handleResolveEns}
+                ensLoading={ensLoading}
+                ensResult={ensResult}
+                guardrailTrace={guardrailTrace}
+                onTestGuardrail={handleTestGuardrail}
+              />
+
+              {/* Row 4: Bonzo Finance Live Reserves + Hedera x402 P&L Ledger */}
+              <HederaLedgerPanel
+                bonzoMarkets={bonzoMarkets}
+                ledger={ledger}
+                revenueHbar={pnl.revenue}
+                costHbar={pnl.cost}
+                netHbar={pnl.net}
+                onRefreshNetwork={fetchLiveNetwork}
+                onRunX402Scan={handleX402Scan}
+                busy={busyAction !== null}
+              />
             </div>
-          </section>
+          )}
+
+          {/* TELEMETRY VIEW */}
+          {activeTab === "telemetry" && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <section className="lg:col-span-7 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5">
+                  <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-1">
+                    10-Minute Liquidity Velocity &amp; Tripwire
+                  </h2>
+                  <p className="text-[13px] text-[#5c5c62] mb-4">
+                    Live rolling window across Sepolia GuardedYieldPool instances.
+                  </p>
+                  <TvlVelocityChart
+                    points={tvlSeries}
+                    thresholdUsd={10000}
+                    poolBCritical={poolBCritical}
+                  />
+                </section>
+
+                <section className="lg:col-span-5 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5">
+                  <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-3">
+                    Capital Allocation Split
+                  </h2>
+                  <AllocationSplitBar
+                    capitalUsdc={capitalUsdc}
+                    onChangeCapital={setCapitalUsdc}
+                    pools={pools}
+                    weightedApyPct={weightedApyPct}
+                  />
+                </section>
+              </div>
+
+              {renderPoolTableCard()}
+
+              <HederaLedgerPanel
+                bonzoMarkets={bonzoMarkets}
+                ledger={ledger}
+                revenueHbar={pnl.revenue}
+                costHbar={pnl.cost}
+                netHbar={pnl.net}
+                onRefreshNetwork={fetchLiveNetwork}
+                onRunX402Scan={handleX402Scan}
+                busy={busyAction !== null}
+              />
+            </div>
+          )}
+
+          {/* GUARDRAILS & ENSV2 VIEW */}
+          {activeTab === "guardrails" && (
+            <div className="space-y-5">
+              <EnsGuardrailPanel
+                ensInput={ensInput}
+                onChangeEnsInput={setEnsInput}
+                onResolveEns={handleResolveEns}
+                ensLoading={ensLoading}
+                ensResult={ensResult}
+                guardrailTrace={guardrailTrace}
+                onTestGuardrail={handleTestGuardrail}
+              />
+              {renderPoolTableCard()}
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* Clean Apple-style Footer */}
+      <footer className="border-t border-[#e5e5ea] bg-[#ffffff] mt-auto">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e73]">
+          <span>SentinelYield · ETHGlobal Agentic Markets (Classic Track)</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <span>Hedera Testnet: {hederaAccount}</span>
+            <span>
+              Sepolia: {sepoliaAccount.slice(0, 8)}...{sepoliaAccount.slice(-6)}
+            </span>
+          </div>
         </div>
-      </main>
+      </footer>
     </div>
   );
 }
