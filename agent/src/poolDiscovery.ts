@@ -76,6 +76,16 @@ const ERC20_ABI = parseAbi([
   "function balanceOf(address account) view returns (uint256)",
 ]);
 
+const AUTOPILOT_VAULT_VIEW_ABI = parseAbi([
+  "function previewUserPosition(address user, address pool, address token, address aToken) view returns (uint256 standbyAssets, uint256 deployedAssets, uint256 totalAssets)",
+]);
+
+export function getAutopilotVaultAddress(): Address | null {
+  const raw = (process.env.SENTINEL_AUTOPILOT_VAULT_ADDRESS || "").trim();
+  if (raw && /^0x[0-9a-fA-F]{40}$/.test(raw)) return raw as Address;
+  return "0x6581f874afba1f74DeD30ed62846a878C2F679CE" as Address;
+}
+
 export interface DiscoveryResult {
   discoveredAtMs: number;
   callerAddress: string | null;
@@ -84,6 +94,7 @@ export interface DiscoveryResult {
   agentHederaAccountId: string | null;
   agentHederaHbarBalance: string | null;
   aavePoolAddress: Address | null;
+  autopilotVaultAddress: Address | null;
   protocols: Array<{
     name: string;
     chain: string;
@@ -182,8 +193,9 @@ async function discoverAaveV3Sepolia(
       const isFrozen = cfg[9];
       const aTokenAddress = tokenAddrs[0];
 
-      // Read real on-chain liquid cash sitting in the aToken contract, plus wallet's staked aToken & wallet ERC20 balances
-      const [cashRaw, userATokenBal, walletTokenBal] = await Promise.all([
+      const vaultAddr = getAutopilotVaultAddress();
+      // Read real on-chain liquid cash sitting in the aToken contract, plus wallet's staked aToken, autopilot vault position & wallet ERC20 balances
+      const [cashRaw, userATokenBal, walletTokenBal, vaultPos] = await Promise.all([
         client.readContract({
           address: reserve.tokenAddress,
           abi: ERC20_ABI,
@@ -206,6 +218,16 @@ async function discoverAaveV3Sepolia(
               args: [agentAddress],
             })
           : Promise.resolve(0n),
+        agentAddress && vaultAddr
+          ? client
+              .readContract({
+                address: vaultAddr,
+                abi: AUTOPILOT_VAULT_VIEW_ABI,
+                functionName: "previewUserPosition",
+                args: [agentAddress, poolAddress, reserve.tokenAddress, aTokenAddress],
+              })
+              .catch(() => [0n, 0n, 0n] as const)
+          : Promise.resolve([0n, 0n, 0n] as const),
       ]);
 
       const totalDebtRaw = data[3] + data[4];
@@ -216,7 +238,10 @@ async function discoverAaveV3Sepolia(
 
       const availableLiquidity = Number(formatUnits(cashRaw, decimals));
       const totalAssets = Number(formatUnits(totalSupplyRaw, decimals));
-      const userStaked = Number(formatUnits(userATokenBal, decimals));
+      const directStaked = Number(formatUnits(userATokenBal, decimals));
+      const autopilotStandby = Number(formatUnits(vaultPos[0], decimals));
+      const autopilotDeployed = Number(formatUnits(vaultPos[1], decimals));
+      const userStaked = directStaked + autopilotDeployed;
       const walletBalance = Number(formatUnits(walletTokenBal, decimals));
       const rawOracle = oraclePricesRaw[idx];
       const oraclePriceUsd =
@@ -240,6 +265,9 @@ async function discoverAaveV3Sepolia(
         stakeSupported: isActive && !isFrozen,
         stakerAddress: agentAddress,
         userStaked,
+        directStaked,
+        autopilotDeployed,
+        autopilotStandby,
         walletBalance,
         timestampMs: now,
         blockNumber,
@@ -511,6 +539,7 @@ export async function discoverAllOnChainPools(
     agentHederaAccountId,
     agentHederaHbarBalance,
     aavePoolAddress,
+    autopilotVaultAddress: getAutopilotVaultAddress(),
     protocols,
     pools,
   };

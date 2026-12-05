@@ -13,6 +13,9 @@ export interface PoolSnapshot {
   stakeSupported?: boolean;
   stakerAddress?: string | null;
   userStaked?: number;
+  directStaked?: number;
+  autopilotDeployed?: number;
+  autopilotStandby?: number;
   walletBalance?: number;
   timestampMs: number;
   blockNumber?: number;

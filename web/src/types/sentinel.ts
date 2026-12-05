@@ -27,6 +27,7 @@ export interface AgentCapabilities {
   bloxchainOnChainReady: boolean;
   hederaX402Ready: boolean;
   realStakerReady: boolean;
+  autopilotReady?: boolean;
   monitorActive: boolean;
   x402PriceHbar?: number;
   x402PriceTinybar?: string;
@@ -46,6 +47,9 @@ export interface LivePool {
   isFrozen: boolean;
   stakeSupported: boolean;
   userStaked: number;
+  directStaked?: number;
+  autopilotDeployed?: number;
+  autopilotStandby?: number;
   walletBalance?: number;
   availableLiquidity: number;
   totalAssets: number;

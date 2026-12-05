@@ -1,5 +1,6 @@
 import { Address } from "viem";
 import { AnomalyEvaluation, PoolAnomalyDetector, PoolSnapshot } from "./anomalyDetector.js";
+import { AutopilotService } from "./autopilotService.js";
 import { HederaAgentService } from "./hederaService.js";
 import { DiscoveryResult, discoverAllOnChainPools } from "./poolDiscovery.js";
 import { RealPoolStaker, WithdrawExecutionResult } from "./realStaker.js";
@@ -29,6 +30,7 @@ export class PoolMonitorService {
   private detector: PoolAnomalyDetector;
   private staker: RealPoolStaker;
   private hedera: HederaAgentService;
+  private autopilot?: AutopilotService;
   private latestDiscovery: DiscoveryResult | null = null;
   private latestEvaluations: AnomalyEvaluation[] = [];
   private scanCount = 0;
@@ -42,11 +44,13 @@ export class PoolMonitorService {
   constructor(
     detector: PoolAnomalyDetector,
     staker: RealPoolStaker,
-    hedera: HederaAgentService
+    hedera: HederaAgentService,
+    autopilot?: AutopilotService
   ) {
     this.detector = detector;
     this.staker = staker;
     this.hedera = hedera;
+    this.autopilot = autopilot;
   }
 
   public start(intervalMs = 25_000): void {
@@ -124,7 +128,9 @@ export class PoolMonitorService {
       this.lastScanAtMs = Date.now();
 
       const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
-      const stakedPools = discovery.pools.filter((p) => (p.userStaked ?? 0) > 0);
+      const stakedPools = discovery.pools.filter(
+        (p) => (p.userStaked ?? 0) > 0 || (p.autopilotStandby ?? 0) > 0
+      );
       const autoExits: WithdrawExecutionResult[] = [];
 
       for (const stakedPool of stakedPools) {
@@ -132,6 +138,47 @@ export class PoolMonitorService {
           this.monitoredSinceMap.set(stakedPool.poolId, Date.now());
         }
         const ev = evalMap.get(stakedPool.poolId);
+
+        // Auto-deploy safe standby balance if pool is now healthy & open
+        if (
+          (stakedPool.autopilotStandby ?? 0) > 0 &&
+          ev &&
+          !ev.shouldEmergencyWithdraw &&
+          !ev.blacklisted &&
+          stakedPool.isActive !== false &&
+          !stakedPool.isFrozen &&
+          stakedPool.availableLiquidity > 0 &&
+          this.autopilot?.isConfigured() &&
+          discovery.callerAddress
+        ) {
+          try {
+            const dep = await this.autopilot.deployStandbyIfSafe({
+              callerAddress: discovery.callerAddress as Address,
+              pool: stakedPool,
+            });
+            if (dep?.deployed) {
+              const audit = await this.hedera.logAuditEvent("AUTOPILOT_STANDBY_DEPLOYED", {
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                amount: dep.amount,
+                txHash: dep.txHash,
+              });
+              this.pushEvent({
+                type: "STAKE",
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                message: `AI Autopilot auto-deployed ${dep.amount.toFixed(4)} ${stakedPool.symbol} standby into ${stakedPool.poolName}.`,
+                txHash: dep.txHash,
+                etherscanUrl: dep.etherscanUrl,
+                hcsSequenceNumber: audit.txId,
+                hcsHashscanUrl: audit.hashscanUrl,
+              });
+            }
+          } catch {
+            // keep standby safe and retry next scan
+          }
+        }
+
         if (ev && ev.shouldEmergencyWithdraw) {
           this.pushEvent({
             type: "ANOMALY_ALERT",
@@ -143,7 +190,60 @@ export class PoolMonitorService {
           const targetWithdrawPct: 50 | 100 = ev.withdrawPct === 50 ? 50 : 100;
           let withdrewOnChain = false;
 
-          if (this.staker.isConfigured() && discovery.callerAddress) {
+          // 1. Rescue SentinelAutopilotVault position automatically back to callerAddress
+          if (
+            (stakedPool.autopilotDeployed ?? 0) > 0 &&
+            this.autopilot?.isConfigured() &&
+            discovery.callerAddress
+          ) {
+            const vExit = await this.autopilot.emergencyExitPct({
+              callerAddress: discovery.callerAddress as Address,
+              pool: stakedPool,
+              withdrawPct: targetWithdrawPct,
+              reason: `AI Autopilot Guard [${ev.triggeredGuards.join("+")}]`,
+            });
+            if (vExit.withdrew) {
+              withdrewOnChain = true;
+              autoExits.push({
+                onChain: true,
+                withdrew: true,
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                symbol: stakedPool.symbol ?? "",
+                amountWithdrawn: vExit.amountWithdrawn,
+                withdrawTxHash: vExit.txHash,
+                etherscanUrl: vExit.etherscanUrl,
+                detail: vExit.detail,
+              });
+              const audit = await this.hedera.logAuditEvent("AUTOPILOT_EMERGENCY_WITHDRAW", {
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                triggeredGuards: ev.triggeredGuards,
+                withdrawPct: targetWithdrawPct,
+                blacklisted: ev.blacklisted,
+                hcsAlertLevel: ev.hcsAlertLevel,
+                amountWithdrawn: vExit.amountWithdrawn,
+                withdrawTxHash: vExit.txHash,
+              });
+              this.pushEvent({
+                type: "AUTO_EMERGENCY_EXIT",
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                message: vExit.detail,
+                txHash: vExit.txHash,
+                etherscanUrl: vExit.etherscanUrl,
+                hcsSequenceNumber: audit.txId,
+                hcsHashscanUrl: audit.hashscanUrl,
+              });
+            }
+          }
+
+          // 2. Also rescue any direct delegated Aave aTokens held by callerAddress
+          if (
+            (stakedPool.directStaked ?? stakedPool.userStaked ?? 0) > 0 &&
+            this.staker.isConfigured() &&
+            discovery.callerAddress
+          ) {
             const exitRes = await this.staker.rescueDelegatedCallerPosition(
               stakedPool,
               discovery.callerAddress as Address,
@@ -221,6 +321,7 @@ export class PoolMonitorService {
       agentHederaAccountId: process.env.HEDERA_ACCOUNT_ID?.trim() || null,
       agentHederaHbarBalance: null,
       aavePoolAddress: null,
+      autopilotVaultAddress: this.autopilot?.getVaultAddress() ?? null,
       protocols: [],
       pools: [],
     };
@@ -235,7 +336,7 @@ export class PoolMonitorService {
     });
 
     const stakedPools: StakedPoolMonitorStatus[] = discovery.pools
-      .filter((p) => (p.userStaked ?? 0) > 0)
+      .filter((p) => (p.userStaked ?? 0) > 0 || (p.autopilotStandby ?? 0) > 0)
       .map((pool) => {
         const evaluation = evalMap.get(pool.poolId) ?? this.detector.evaluate(pool);
         const status: StakedPoolMonitorStatus["status"] = evaluation.shouldEmergencyWithdraw
@@ -246,7 +347,7 @@ export class PoolMonitorService {
         return {
           pool,
           evaluation,
-          stakedAmount: pool.userStaked ?? 0,
+          stakedAmount: (pool.userStaked ?? 0) + (pool.autopilotStandby ?? 0),
           monitoredSinceMs: this.monitoredSinceMap.get(pool.poolId) ?? discovery.discoveredAtMs,
           status,
         };

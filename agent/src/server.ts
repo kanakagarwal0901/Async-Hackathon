@@ -3,6 +3,7 @@ import * as dotenv from "dotenv";
 import express from "express";
 import { Address, isAddress } from "viem";
 import { PoolAnomalyDetector } from "./anomalyDetector.js";
+import { AutopilotService } from "./autopilotService.js";
 import { BloxchainPoolExecutor } from "./bloxchainExecutor.js";
 import { resolveAgentEnsOnSepolia } from "./ensService.js";
 import { HederaAgentService } from "./hederaService.js";
@@ -27,7 +28,8 @@ const hedera = new HederaAgentService();
 const x402Engine = new HederaX402Engine();
 const bloxchain = new BloxchainPoolExecutor();
 const staker = new RealPoolStaker();
-const monitor = new PoolMonitorService(detector, staker, hedera);
+const autopilot = new AutopilotService();
+const monitor = new PoolMonitorService(detector, staker, hedera, autopilot);
 
 function parseCallerAddress(raw: unknown): Address | null {
   if (typeof raw !== "string") return null;
@@ -44,10 +46,12 @@ app.get("/api/health", (_req, res) => {
     sepoliaAddress: getAgentSepoliaAddress(),
     activeCallerAddress: snapshotState.discovery.callerAddress,
     governedAccount: bloxchain.getGovernedAccount(),
+    autopilotVaultAddress: autopilot.getVaultAddress(),
     capabilities: {
       bloxchainOnChainReady: bloxchain.isConfigured(),
       hederaX402Ready: x402Engine.isConfigured(),
       realStakerReady: staker.isConfigured(),
+      autopilotReady: autopilot.isConfigured(),
       monitorActive: snapshotState.monitor.active,
       x402PriceHbar: Number(X402_PRICE_TINYBAR) / 100_000_000,
       x402PriceTinybar: X402_PRICE_TINYBAR,
@@ -133,6 +137,268 @@ app.post("/api/monitor/scan", async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Monitor scan failed",
+    });
+  }
+});
+
+/**
+ * 1-Signature Autopilot Plan: user specifies ONLY callerAddress, token symbol, and total amount.
+ * AI selects the safest high-yield pool (or safe vault standby if critical) and prepares <= 1 MetaMask tx.
+ */
+app.post("/api/autopilot/prepare", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+    const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim() : "";
+    const amount = Number(req.body?.amount);
+    if (!symbol) {
+      res.status(400).json({ error: "Provide token symbol to invest (e.g. ETH, EURS, USDC)." });
+      return;
+    }
+    const state = await monitor.scanNow(`AI Autopilot scan for ${symbol.toUpperCase()}`, caller);
+    const plan = await autopilot.prepareInvest({
+      callerAddress: caller,
+      symbol,
+      amount,
+      pools: state.discovery.pools,
+      evaluations: state.evaluations,
+    });
+    res.json(plan);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Failed to prepare Autopilot plan",
+    });
+  }
+});
+
+/**
+ * Executes the AI allocation on-chain after the user's single MetaMask tx (or existing allowance).
+ */
+app.post("/api/autopilot/invest", async (req, res) => {
+  try {
+    if (!autopilot.isConfigured()) {
+      res.status(400).json({ error: "Autopilot Vault / SEPOLIA_PRIVATE_KEY is not configured." });
+      return;
+    }
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+    const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim() : "";
+    const amount = Number(req.body?.amount);
+    const mode = req.body?.mode === "NATIVE_ETH" ? "NATIVE_ETH" : "ERC20";
+    if (!symbol || !Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ error: "Provide valid token symbol and positive amount." });
+      return;
+    }
+
+    const state = await monitor.scanNow(`AI Autopilot deploy check (${symbol.toUpperCase()})`, caller);
+    const investResult = await autopilot.executeInvest({
+      callerAddress: caller,
+      symbol,
+      amount,
+      mode,
+      pools: state.discovery.pools,
+      evaluations: state.evaluations,
+    });
+
+    const audit = await hedera.logAuditEvent("AUTOPILOT_AI_INVEST", {
+      callerAddress: caller,
+      symbol: investResult.symbol,
+      amount: investResult.amount,
+      strategy: investResult.strategy,
+      poolId: investResult.poolId,
+      poolName: investResult.poolName,
+      txHash: investResult.txHash,
+    });
+
+    monitor.pushEvent({
+      type: "STAKE",
+      poolId: investResult.poolId,
+      poolName: investResult.poolName,
+      message: investResult.detail,
+      txHash: investResult.txHash,
+      etherscanUrl: investResult.etherscanUrl,
+      hcsSequenceNumber: audit.txId,
+      hcsHashscanUrl: audit.hashscanUrl,
+    });
+
+    const refreshedState = await monitor.scanNow("Post-Autopilot invest balance verification", caller);
+    res.json({
+      investResult,
+      audit,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "AI Autopilot investment execution failed",
+    });
+  }
+});
+
+/**
+ * 1-Click AI Withdraw: settles user's Autopilot Vault + delegated positions for `symbol` (or "ALL")
+ * strictly back to `callerAddress` (zero manual pool/protocol selection).
+ */
+app.post("/api/autopilot/withdraw", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+    const symbolRaw = typeof req.body?.symbol === "string" ? req.body.symbol.trim().toUpperCase() : "ALL";
+    const targetSym = symbolRaw === "ETH" ? "WETH" : symbolRaw;
+    const requestedAmount = Number(req.body?.amount);
+    const hasExactAmt = Number.isFinite(requestedAmount) && requestedAmount > 0 && targetSym !== "ALL";
+    const unwrapEth = req.body?.unwrapEth !== false;
+
+    const state = await monitor.scanNow(`AI Autopilot withdraw (${symbolRaw})`, caller);
+    const matchingPools = state.discovery.pools.filter((p) => {
+      const held = (p.userStaked ?? 0) + (p.autopilotStandby ?? 0);
+      if (held <= 0) return false;
+      if (targetSym === "ALL") return true;
+      return (p.symbol || "").toUpperCase() === targetSym;
+    });
+
+    if (matchingPools.length === 0) {
+      res.status(400).json({
+        error: `No active Autopilot or staked balance found for ${symbolRaw}.`,
+      });
+      return;
+    }
+
+    const withdrawals: Array<Record<string, unknown>> = [];
+    const fallbackTxRequests: Array<Record<string, unknown>> = [];
+    let remainingReq = hasExactAmt ? requestedAmount : Infinity;
+
+    for (const pool of matchingPools) {
+      if (remainingReq <= 0) break;
+      const vaultHeld = (pool.autopilotDeployed ?? 0) + (pool.autopilotStandby ?? 0);
+      if (vaultHeld > 0 && autopilot.isConfigured()) {
+        const takeAmt = Number.isFinite(remainingReq) ? Math.min(remainingReq, vaultHeld) : undefined;
+        const w = await autopilot.withdrawFromVault({
+          callerAddress: caller,
+          pool,
+          requestedAmount: takeAmt,
+          unwrapEth,
+        });
+        if (w.withdrew) {
+          if (Number.isFinite(remainingReq)) remainingReq = Math.max(0, remainingReq - w.amountWithdrawn);
+          const audit = await hedera.logAuditEvent("AUTOPILOT_WITHDRAW_SETTLED", {
+            callerAddress: caller,
+            poolId: pool.poolId,
+            poolName: pool.poolName,
+            symbol: pool.symbol,
+            amountWithdrawn: w.amountWithdrawn,
+            txHash: w.txHash,
+          });
+          monitor.pushEvent({
+            type: "WITHDRAW",
+            poolId: pool.poolId,
+            poolName: pool.poolName,
+            message: w.detail,
+            txHash: w.txHash,
+            etherscanUrl: w.etherscanUrl,
+            hcsSequenceNumber: audit.txId,
+            hcsHashscanUrl: audit.hashscanUrl,
+          });
+          withdrawals.push({ ...w, audit });
+        }
+      }
+
+      const directHeld = pool.directStaked ?? 0;
+      if (directHeld > 0 && remainingReq > 0) {
+        if (staker.isConfigured()) {
+          const dRes = await staker.rescueDelegatedCallerPosition(
+            pool,
+            caller,
+            "AI Autopilot Withdraw Settlement",
+            100
+          );
+          if (dRes.withdrew) {
+            if (Number.isFinite(remainingReq)) remainingReq = Math.max(0, remainingReq - dRes.amountWithdrawn);
+            const audit = await hedera.logAuditEvent("ONCHAIN_POOL_WITHDRAW", {
+              callerAddress: caller,
+              poolId: pool.poolId,
+              poolName: pool.poolName,
+              amountWithdrawn: dRes.amountWithdrawn,
+              withdrawTxHash: dRes.withdrawTxHash,
+            });
+            monitor.pushEvent({
+              type: "WITHDRAW",
+              poolId: pool.poolId,
+              poolName: pool.poolName,
+              message: dRes.detail,
+              txHash: dRes.withdrawTxHash,
+              etherscanUrl: dRes.etherscanUrl,
+              hcsSequenceNumber: audit.txId,
+              hcsHashscanUrl: audit.hashscanUrl,
+            });
+            withdrawals.push({ ...dRes, audit });
+            continue;
+          }
+        }
+        const prep = await staker.prepareWithdrawForCaller(pool, caller);
+        if (prep.txRequest) {
+          fallbackTxRequests.push(prep.txRequest as unknown as Record<string, unknown>);
+        }
+      }
+    }
+
+    const refreshedState = await monitor.scanNow("Post-withdraw live balance verification", caller);
+    res.json({
+      withdrawals,
+      fallbackTxRequests,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "AI Autopilot withdraw failed",
+    });
+  }
+});
+
+/**
+ * Sepolia testnet-only helper: agent pays gas to mint test ERC-20 tokens directly to callerAddress.
+ */
+app.post("/api/autopilot/faucet", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+    const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim().toUpperCase() : "EURS";
+    const state = await monitor.scanNow("Faucet lookup", caller);
+    const pool = state.discovery.pools.find(
+      (p) => p.protocol === "Aave V3" && (p.symbol || "").toUpperCase() === symbol && p.tokenAddress
+    );
+    if (!pool) {
+      res.status(404).json({ error: `Testnet faucet reserve not found for ${symbol}.` });
+      return;
+    }
+    const defaultAmt = symbol === "WETH" ? 0.05 : symbol === "WBTC" ? 0.1 : 500;
+    const reqAmt = Number(req.body?.amount);
+    const amount = Number.isFinite(reqAmt) && reqAmt > 0 ? reqAmt : defaultAmt;
+
+    const result = await autopilot.mintSepoliaTestTokens({
+      callerAddress: caller,
+      pool,
+      amount,
+    });
+    const refreshedState = await monitor.scanNow("Post-faucet balance refresh", caller);
+    res.json({
+      faucet: result,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Sepolia faucet mint failed",
     });
   }
 });

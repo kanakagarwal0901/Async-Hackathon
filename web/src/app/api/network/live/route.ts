@@ -47,6 +47,15 @@ const COMPOUND_ABI = parseAbi([
 
 const ERC20_ABI = parseAbi(["function balanceOf(address account) view returns (uint256)"]);
 
+const AUTOPILOT_VAULT_ADDRESS = (
+  process.env.NEXT_PUBLIC_AUTOPILOT_VAULT_ADDRESS ||
+  "0x6581f874afba1f74DeD30ed62846a878C2F679CE"
+) as `0x${string}`;
+
+const AUTOPILOT_VAULT_VIEW_ABI = parseAbi([
+  "function previewUserPosition(address user, address pool, address token, address aToken) view returns (uint256 standbyAssets, uint256 deployedAssets, uint256 totalAssets)",
+]);
+
 export interface LiveDiscoveredPool {
   poolId: string;
   poolName: string;
@@ -61,6 +70,9 @@ export interface LiveDiscoveredPool {
   isFrozen: boolean;
   stakeSupported: boolean;
   userStaked: number;
+  directStaked?: number;
+  autopilotDeployed?: number;
+  autopilotStandby?: number;
   walletBalance: number;
   availableLiquidity: number;
   totalAssets: number;
@@ -217,7 +229,7 @@ export async function GET(req: NextRequest) {
           const isActive = cfg[8];
           const isFrozen = cfg[9];
           const aTokenAddress = addrs[0];
-          const [cashRaw, userStakedRaw, walletTokenRaw] = await Promise.all([
+          const [cashRaw, userStakedRaw, walletTokenRaw, vaultPos] = await Promise.all([
             sepoliaClient.readContract({
               address: r.tokenAddress,
               abi: ERC20_ABI,
@@ -240,11 +252,24 @@ export async function GET(req: NextRequest) {
                   args: [sepoliaAccount],
                 })
               : Promise.resolve(0n),
+            sepoliaAccount
+              ? sepoliaClient
+                  .readContract({
+                    address: AUTOPILOT_VAULT_ADDRESS,
+                    abi: AUTOPILOT_VAULT_VIEW_ABI,
+                    functionName: "previewUserPosition",
+                    args: [sepoliaAccount, poolAddr, r.tokenAddress, aTokenAddress],
+                  })
+                  .catch(() => [0n, 0n, 0n] as const)
+              : Promise.resolve([0n, 0n, 0n] as const),
           ]);
           const debtRaw = d[3] + d[4];
           const totalRaw = cashRaw + debtRaw;
           const utilizationBps = totalRaw > 0n ? Number((debtRaw * 10_000n) / totalRaw) : 0;
           const apyBps = Number((d[5] * 10_000n) / 10n ** 27n);
+          const directStaked = Number(formatUnits(userStakedRaw, decimals));
+          const autopilotStandby = Number(formatUnits(vaultPos[0], decimals));
+          const autopilotDeployed = Number(formatUnits(vaultPos[1], decimals));
 
           return evaluatePoolHealth({
             poolId: `aave-v3-sepolia-${r.symbol.toLowerCase()}`,
@@ -259,7 +284,10 @@ export async function GET(req: NextRequest) {
             isActive,
             isFrozen,
             stakeSupported: isActive && !isFrozen,
-            userStaked: Number(formatUnits(userStakedRaw, decimals)),
+            userStaked: directStaked + autopilotDeployed,
+            directStaked,
+            autopilotDeployed,
+            autopilotStandby,
             walletBalance: Number(formatUnits(walletTokenRaw, decimals)),
             availableLiquidity: Number(formatUnits(cashRaw, decimals)),
             totalAssets: Number(formatUnits(totalRaw, decimals)),
