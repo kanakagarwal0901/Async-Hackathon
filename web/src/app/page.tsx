@@ -1,121 +1,494 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowUpRight, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { AllocationSplitBar } from "@/components/AllocationSplitBar";
-import { AppleNav } from "@/components/AppleNav";
-import { AppleProductTour } from "@/components/AppleProductTour";
-import { EnsGuardrailPanel } from "@/components/EnsGuardrailPanel";
-import { HederaLedgerPanel } from "@/components/HederaLedgerPanel";
-import { TvlVelocityChart } from "@/components/TvlVelocityChart";
 import {
-  BASELINE_TVL_SERIES,
-  BonzoMarket,
-  EnsResolution,
-  GuardrailTrace,
-  INITIAL_POOLS,
-  LedgerRow,
-  PoolRow,
-  TvlPoint,
-  WorkspaceTab,
-} from "@/types/sentinel";
+  Activity,
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  Coins,
+  Lock,
+  Radio,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  TrendingUp,
+  XCircle,
+} from "lucide-react";
+
+interface LivePool {
+  poolId: string;
+  poolName: string;
+  protocol: string;
+  symbol: string;
+  chain: string;
+  address: string;
+  tokenAddress: string;
+  aTokenAddress?: string;
+  decimals: number;
+  isActive: boolean;
+  isFrozen: boolean;
+  stakeSupported: boolean;
+  userStaked: number;
+  availableLiquidity: number;
+  totalAssets: number;
+  utilizationBps: number;
+  apyBps: number;
+  severity: "SAFE" | "WARNING" | "CRITICAL";
+  riskAdjustedScore: number;
+  reason: string;
+  peakTvlInWindow?: number;
+  tvlDropPct?: number;
+}
+
+interface MonitorEvent {
+  id: string;
+  timestampMs: number;
+  type: "SCAN" | "STAKE" | "WITHDRAW" | "ANOMALY_ALERT" | "AUTO_EMERGENCY_EXIT";
+  poolId?: string;
+  poolName?: string;
+  message: string;
+  txHash?: string;
+  etherscanUrl?: string;
+  hcsSequenceNumber?: string;
+  hcsHashscanUrl?: string;
+}
+
+interface EnsResolution {
+  ensName: string;
+  resolvedAddress: string | null;
+  universalResolver: string;
+  resolvedLive: boolean;
+  error?: string;
+  records?: {
+    agentType: string | null;
+    maxTvlDropPct: number | null;
+    windowSec: number | null;
+    x402Endpoint: string | null;
+    bloxchainAccount: string | null;
+    hederaAccount: string | null;
+    description: string | null;
+  };
+}
+
+interface LedgerRow {
+  id: string;
+  timestamp: string;
+  kind: string;
+  amountHbar: number;
+  description: string;
+  status: string;
+  hashscanUrl?: string;
+}
+
+const AGENT_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
+
+function formatCompact(num: number): string {
+  if (!Number.isFinite(num)) return "0";
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
+  if (num >= 1) return num.toFixed(2);
+  if (num > 0) return num.toFixed(4);
+  return "0.00";
+}
 
 export default function SentinelYieldConsole() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("console");
-  const [capitalUsdc, setCapitalUsdc] = useState<number>(10000);
-  const [pools, setPools] = useState<PoolRow[]>(INITIAL_POOLS);
-  const [tvlSeries, setTvlSeries] = useState<TvlPoint[]>(BASELINE_TVL_SERIES);
-  const [bonzoMarkets, setBonzoMarkets] = useState<BonzoMarket[]>([]);
-  const [hederaAccount, setHederaAccount] = useState<string>("0.0.11073932");
+  const [pools, setPools] = useState<LivePool[]>([]);
+  const [loadingPools, setLoadingPools] = useState<boolean>(true);
+  const [lastUpdatedMs, setLastUpdatedMs] = useState<number | null>(null);
+  const [agentOnline, setAgentOnline] = useState<boolean>(false);
+
+  const [hederaAccount, setHederaAccount] = useState<string>(
+    process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID || "0.0.11073932"
+  );
   const [hederaBalance, setHederaBalance] = useState<string | null>(null);
   const [sepoliaAccount, setSepoliaAccount] = useState<string>(
-    "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400"
+    process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT || "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400"
   );
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
   const [bloxchainAccount, setBloxchainAccount] = useState<string>(
-    "0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11"
+    process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || "0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11"
   );
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  const [ensInput, setEnsInput] = useState<string>("");
+  const [protocolFilter, setProtocolFilter] = useState<string>("ALL");
+  const [healthFilter, setHealthFilter] = useState<"ALL" | "SAFE" | "CRITICAL">("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+
+  const [stakeAmount, setStakeAmount] = useState<string>("250");
+  const [monitorEvents, setMonitorEvents] = useState<MonitorEvent[]>([]);
+  const [scanCount, setScanCount] = useState<number>(0);
+
+  const [actionBanner, setActionBanner] = useState<{
+    tone: "success" | "error" | "info";
+    title: string;
+    detail: string;
+    etherscanUrl?: string;
+    hashscanUrl?: string;
+  } | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const [guardrailTrace, setGuardrailTrace] = useState<{
+    kind: "ALLOWED" | "REJECTED";
+    title: string;
+    detail: string;
+    etherscanUrl?: string;
+    timestamp: string;
+  } | null>(null);
+
+  const [ensInput, setEnsInput] = useState<string>(
+    process.env.NEXT_PUBLIC_AGENT_ENS_NAME || "sentinelyield.eth"
+  );
   const [ensResult, setEnsResult] = useState<EnsResolution | null>(null);
   const [ensLoading, setEnsLoading] = useState<boolean>(false);
 
-  const [guardrailTrace, setGuardrailTrace] = useState<GuardrailTrace | null>({
-    kind: "ALLOWED",
-    title: "Sepolia BasicAccount Verified: USDC.approve(PoolA) settled on-chain",
-    detail:
-      "Official ParticleCS BasicAccount (0xbB3c...1B11) executed whitelisted approve() in tx 0xcdb4ff...50dd.",
-    selector: "0x095ea7b3",
-    etherscanUrl:
-      "https://sepolia.etherscan.io/tx/0xcdb4ff7557e5aa3a32c11fd29c60f0135e29ee85494f84e04c077dbf285350dd",
-    timestamp: "2026-12-05T18:13:00.000Z",
-  });
+  const [ledger, setLedger] = useState<LedgerRow[]>([]);
+  const [pnlSummary, setPnlSummary] = useState<{
+    totalRevenueHbar: number;
+    totalCostHbar: number;
+    netProfitHbar: number;
+    isProfitable: boolean;
+  } | null>(null);
 
-  const [ledger, setLedger] = useState<LedgerRow[]>([
-    {
-      id: "init-1",
-      timestamp: "2026-12-05T17:30:00.000Z",
-      kind: "REVENUE_X402_FEE",
-      amountHbar: 0.25,
-      description: "x402 strategy protection subscription quote ready (0.25 HBAR)",
-      status: "READY",
+  const applyAgentState = useCallback((agentData: Record<string, unknown>) => {
+    const discovery = agentData.discovery as {
+      discoveredAtMs?: number;
+      agentSepoliaAddress?: string | null;
+      agentSepoliaEthBalance?: string | null;
+      agentHederaAccountId?: string;
+      agentHederaHbarBalance?: string | null;
+      pools?: Array<Record<string, unknown>>;
+    };
+    const evaluations = Array.isArray(agentData.evaluations)
+      ? (agentData.evaluations as Array<{
+          poolId: string;
+          severity: "SAFE" | "WARNING" | "CRITICAL";
+          reason: string;
+          peakTvlInWindow: number;
+          tvlDropPct: number;
+          riskAdjustedScore: number;
+        }>)
+      : [];
+    const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+
+    if (discovery?.agentHederaAccountId) setHederaAccount(discovery.agentHederaAccountId);
+    if (discovery?.agentHederaHbarBalance !== undefined) {
+      setHederaBalance(discovery.agentHederaHbarBalance);
+    }
+    if (discovery?.agentSepoliaAddress) setSepoliaAccount(discovery.agentSepoliaAddress);
+    if (discovery?.agentSepoliaEthBalance !== undefined) {
+      setSepoliaBalance(discovery.agentSepoliaEthBalance);
+    }
+    if (discovery?.discoveredAtMs) setLastUpdatedMs(discovery.discoveredAtMs);
+
+    if (Array.isArray(discovery?.pools)) {
+      const merged: LivePool[] = discovery.pools.map((raw) => {
+        const poolId = String(raw.poolId || "");
+        const ev = evalMap.get(poolId);
+        return {
+          poolId,
+          poolName: String(raw.poolName || ""),
+          protocol: String(raw.protocol || "Protocol"),
+          symbol: String(raw.symbol || ""),
+          chain: String(raw.chain || "sepolia"),
+          address: String(raw.address || ""),
+          tokenAddress: String(raw.tokenAddress || ""),
+          aTokenAddress: raw.aTokenAddress ? String(raw.aTokenAddress) : undefined,
+          decimals: Number(raw.decimals ?? 18),
+          isActive: Boolean(raw.isActive ?? true),
+          isFrozen: Boolean(raw.isFrozen ?? false),
+          stakeSupported: Boolean(raw.stakeSupported ?? false),
+          userStaked: Number(raw.userStaked ?? 0),
+          availableLiquidity: Number(raw.availableLiquidity ?? 0),
+          totalAssets: Number(raw.totalAssets ?? 0),
+          utilizationBps: Number(raw.utilizationBps ?? 0),
+          apyBps: Number(raw.apyBps ?? 0),
+          severity: ev?.severity ?? "SAFE",
+          riskAdjustedScore: ev?.riskAdjustedScore ?? 0,
+          reason: ev?.reason ?? "Healthy liquidity & utilization",
+          peakTvlInWindow: ev?.peakTvlInWindow,
+          tvlDropPct: ev?.tvlDropPct ?? 0,
+        };
+      });
+      setPools(merged);
+    }
+
+    const mon = agentData.monitor as {
+      scanCount?: number;
+      events?: MonitorEvent[];
+    };
+    if (typeof mon?.scanCount === "number") setScanCount(mon.scanCount);
+    if (Array.isArray(mon?.events)) setMonitorEvents(mon.events);
+  }, []);
+
+  const syncLivePools = useCallback(
+    async (forceAgentScan = false) => {
+      try {
+        const agentEndpoint = forceAgentScan
+          ? `${AGENT_URL}/api/monitor/scan`
+          : `${AGENT_URL}/api/pools/discover?fresh=1`;
+        const agentRes = await fetch(agentEndpoint, {
+          method: forceAgentScan ? "POST" : "GET",
+          headers: forceAgentScan ? { "Content-Type": "application/json" } : undefined,
+          body: forceAgentScan ? JSON.stringify({ reason: "User triggered live scan" }) : undefined,
+        });
+        if (agentRes.ok) {
+          const agentJson = (await agentRes.json()) as Record<string, unknown>;
+          setAgentOnline(true);
+          applyAgentState(agentJson);
+          setLoadingPools(false);
+          return;
+        }
+      } catch {
+        setAgentOnline(false);
+      }
+
+      // Direct Next.js server-side RPC discovery (no local agent required)
+      try {
+        const res = await fetch("/api/network/live", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.hederaAccount) setHederaAccount(data.hederaAccount);
+        setHederaBalance(data.hederaHbarBalance ?? null);
+        if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
+        setSepoliaBalance(data.sepoliaEthBalance ?? null);
+        if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
+        if (data.discoveredAtMs) setLastUpdatedMs(data.discoveredAtMs);
+        if (Array.isArray(data.pools)) setPools(data.pools);
+      } finally {
+        setLoadingPools(false);
+      }
     },
-    {
-      id: "init-2",
-      timestamp: "2026-12-05T17:30:05.000Z",
-      kind: "COST_X402_ORACLE",
-      amountHbar: -0.02,
-      description: "x402 risk-oracle telemetry & inference baseline (-0.02 HBAR)",
-      status: "READY",
-    },
-  ]);
+    [applyAgentState]
+  );
 
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-
-  const fetchLiveNetwork = useCallback(async () => {
+  const fetchPnlLedger = useCallback(async () => {
     try {
-      const res = await fetch("/api/network/live");
+      const res = await fetch(`${AGENT_URL}/api/hedera/pnl`);
       if (!res.ok) return;
       const data = await res.json();
-      if (data.hederaAccount) setHederaAccount(data.hederaAccount);
-      setHederaBalance(data.hederaHbarBalance ?? null);
-      if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
-      setSepoliaBalance(data.sepoliaEthBalance ?? null);
-      if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
-      if (Array.isArray(data.bonzoMarkets)) setBonzoMarkets(data.bonzoMarkets);
-      if (Array.isArray(data.sepoliaPools) && data.sepoliaPools.length > 0) {
-        setPools((prev) =>
-          prev.map((row) => {
-            const live = data.sepoliaPools.find(
-              (p: { poolId: string }) => p.poolId === row.poolId
-            );
-            if (!live) return row;
-            const peak = Math.max(row.peakTvlInWindow, live.availableLiquidity);
-            const dropPct =
-              peak > 0 ? ((peak - live.availableLiquidity) / peak) * 100 : 0;
-            return {
-              ...row,
-              poolName: live.poolName,
-              address: live.address,
-              apyBps: live.apyBps,
-              availableLiquidity: live.availableLiquidity,
-              peakTvlInWindow: peak,
-              utilizationBps: live.utilizationBps,
-              tvlDropPct: Number(dropPct.toFixed(1)),
-            };
-          })
-        );
-      }
-      if (data.fetchedAt) setLastSyncedAt(data.fetchedAt);
+      setPnlSummary({
+        totalRevenueHbar: Number(data.totalRevenueHbar ?? 0),
+        totalCostHbar: Number(data.totalCostHbar ?? 0),
+        netProfitHbar: Number(data.netProfitHbar ?? 0),
+        isProfitable: Boolean(data.isProfitable),
+      });
+      const rows = Array.isArray(data.entries)
+        ? data.entries
+        : Array.isArray(data.ledger)
+          ? data.ledger
+          : [];
+      setLedger(rows);
     } catch {
-      // keep existing UI state
+      // Agent offline on hosted demo
     }
   }, []);
 
   useEffect(() => {
-    fetchLiveNetwork();
-  }, [fetchLiveNetwork]);
+    void syncLivePools(false);
+    void fetchPnlLedger();
+    const interval = setInterval(() => {
+      void syncLivePools(false);
+      void fetchPnlLedger();
+    }, 20_000);
+    return () => clearInterval(interval);
+  }, [syncLivePools, fetchPnlLedger]);
+
+  const bestStakeablePool = useMemo(() => {
+    const candidates = pools
+      .filter((p) => p.severity !== "CRITICAL" && p.stakeSupported && p.availableLiquidity > 0)
+      .sort((a, b) => {
+        if (b.riskAdjustedScore !== a.riskAdjustedScore) {
+          return b.riskAdjustedScore - a.riskAdjustedScore;
+        }
+        return b.apyBps - a.apyBps;
+      });
+    return candidates[0] ?? null;
+  }, [pools]);
+
+  const stakedPools = useMemo(() => pools.filter((p) => p.userStaked > 0), [pools]);
+
+  const criticalPools = useMemo(() => pools.filter((p) => p.severity === "CRITICAL"), [pools]);
+
+  const filteredPools = useMemo(() => {
+    return pools
+      .filter((p) => (protocolFilter === "ALL" ? true : p.protocol === protocolFilter))
+      .filter((p) => (healthFilter === "ALL" ? true : p.severity === healthFilter))
+      .filter((p) => {
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          p.poolName.toLowerCase().includes(q) ||
+          p.protocol.toLowerCase().includes(q) ||
+          p.symbol.toLowerCase().includes(q) ||
+          p.chain.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (b.userStaked > 0 !== a.userStaked > 0) return b.userStaked - a.userStaked;
+        if (b.riskAdjustedScore !== a.riskAdjustedScore) {
+          return b.riskAdjustedScore - a.riskAdjustedScore;
+        }
+        return b.apyBps - a.apyBps;
+      });
+  }, [pools, protocolFilter, healthFilter, searchQuery]);
+
+  const handleStakePool = async (poolId?: string) => {
+    setBusyAction(poolId ? `stake-${poolId}` : "stake-auto");
+    setActionBanner(null);
+    try {
+      const amount = Number(stakeAmount);
+      const res = await fetch(`${AGENT_URL}/api/stake/auto`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          poolId,
+          amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionBanner({
+          tone: "error",
+          title: "On-Chain Stake Blocked / Failed",
+          detail: data.error || "Unable to stake on-chain",
+        });
+        return;
+      }
+      if (data.state) applyAgentState(data.state);
+      setActionBanner({
+        tone: "success",
+        title: `Staked ${data.stakeResult.amountStaked} ${data.stakeResult.symbol} in ${data.stakeResult.poolName}`,
+        detail: `${data.selectionRationale}. Updated on-chain aToken balance: ${data.stakeResult.updatedStakedBalance.toFixed(4)} ${data.stakeResult.symbol}.`,
+        etherscanUrl: data.stakeResult.etherscanUrl,
+        hashscanUrl: data.audit?.hashscanUrl,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: "error",
+        title: "Agent Signer Required",
+        detail:
+          err instanceof Error
+            ? `Start local agent server (${AGENT_URL}) with SEPOLIA_PRIVATE_KEY to broadcast real Sepolia stake transactions.`
+            : "Agent connection failed",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleWithdrawPool = async (poolId?: string) => {
+    setBusyAction(poolId ? `withdraw-${poolId}` : "withdraw-all");
+    setActionBanner(null);
+    try {
+      const res = await fetch(`${AGENT_URL}/api/stake/withdraw`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ poolId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionBanner({
+          tone: "error",
+          title: "On-Chain Withdraw Failed",
+          detail: data.error || "Withdraw reverted",
+        });
+        return;
+      }
+      if (data.state) applyAgentState(data.state);
+      const first = data.withdrawals?.[0];
+      if (first) {
+        setActionBanner({
+          tone: "success",
+          title: `Withdrew ${first.amountWithdrawn.toFixed(4)} ${first.symbol} from ${first.poolName}`,
+          detail: first.detail,
+          etherscanUrl: first.etherscanUrl,
+          hashscanUrl: first.audit?.hashscanUrl,
+        });
+      }
+    } catch (err) {
+      setActionBanner({
+        tone: "error",
+        title: "Agent Signer Required",
+        detail: err instanceof Error ? err.message : "Failed to execute withdraw",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBloxchainTest = async (mode: "ALLOWED" | "REJECTED") => {
+    setBusyAction(`blox-${mode}`);
+    try {
+      const res = await fetch(`${AGENT_URL}/api/bloxchain/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGuardrailTrace({
+          kind: "REJECTED",
+          title: "GuardController Error",
+          detail: data.error || "GuardController request failed",
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      setGuardrailTrace({
+        kind: mode,
+        title: data.title,
+        detail: data.detail,
+        etherscanUrl: data.etherscanUrl,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      setGuardrailTrace({
+        kind: "REJECTED",
+        title: "Agent Offline for Live MetaTx",
+        detail:
+          err instanceof Error
+            ? `Connect local agent (${AGENT_URL}) with SEPOLIA_PRIVATE_KEY + BLOXCHAIN_GOVERNED_ACCOUNT.`
+            : "Agent unreachable",
+        timestamp: new Date().toISOString(),
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleX402AutoPay = async () => {
+    setBusyAction("x402");
+    try {
+      const res = await fetch(`${AGENT_URL}/api/x402/auto-pay`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setActionBanner({
+          tone: "error",
+          title: "x402 Settlement Failed",
+          detail: data.error || "Unable to settle x402 request",
+        });
+        return;
+      }
+      await fetchPnlLedger();
+      await syncLivePools(false);
+      setActionBanner({
+        tone: "success",
+        title: "x402 Hedera Micro-Payment Settled On-Chain",
+        detail: `Settled 0.25 HBAR via ExactHederaScheme (${data.txId || data.settlementMode}).`,
+        hashscanUrl: data.hashscanUrl,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: "error",
+        title: "x402 Requires Agent Backend",
+        detail: err instanceof Error ? err.message : "Agent unreachable",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleResolveEns = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,659 +503,726 @@ export default function SentinelYieldConsole() {
     }
   };
 
-  const handleSimulateDrain = async () => {
-    setBusyAction("drain");
-    const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
-
-    try {
-      const res = await fetch(`${agentUrl}/api/simulate/drain`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ poolId: "sepolia-pool-b", drainPct: 60 }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        let nextPoolA = 20000;
-        let nextPoolB = 8000;
-        setPools((prev) =>
-          prev.map((p) => {
-            const ev = data.evaluations?.find((x: { poolId: string }) => x.poolId === p.poolId);
-            const rec = data.recommendations?.find((x: { poolId: string }) => x.poolId === p.poolId);
-            if (!ev || !rec) return p;
-            if (p.poolId === "sepolia-pool-a") nextPoolA = ev.currentTvl;
-            if (p.poolId === "sepolia-pool-b") nextPoolB = ev.currentTvl;
-            return {
-              ...p,
-              availableLiquidity: ev.currentTvl,
-              peakTvlInWindow: ev.peakTvlInWindow,
-              utilizationBps: ev.utilizationBps,
-              tvlDropPct: ev.tvlDropPct,
-              severity: ev.severity,
-              targetWeightPct: rec.targetWeightPct,
-              targetAmount: rec.targetAmount,
-              reason: ev.reason,
-            };
-          })
-        );
-        setTvlSeries((prev) => [
-          ...prev.slice(0, -1),
-          { minuteOffset: "Now", poolA: nextPoolA, poolB: nextPoolB },
-        ]);
-        if (data.audit) {
-          setLedger((prev) => [data.audit, ...prev]);
-        }
-        if (data.onChainResult?.rescueTxHash) {
-          setGuardrailTrace({
-            kind: "ALLOWED",
-            title: "On-Chain Bloxchain Rescue: emergencyWithdraw() executed on Pool B",
-            detail: data.onChainResult.detail,
-            selector: "0xdb2e21bc",
-            etherscanUrl: data.onChainResult.rescueEtherscanUrl,
-            timestamp: new Date().toISOString(),
-          });
-        }
-        setBusyAction(null);
-        return;
-      }
-    } catch {
-      // fallback below when standalone on Vercel
-    }
-
-    setPools((prev) =>
-      prev.map((p) => {
-        if (p.poolId === "sepolia-pool-b") {
-          return {
-            ...p,
-            availableLiquidity: 8000,
-            utilizationBps: 8000,
-            tvlDropPct: 60,
-            severity: "CRITICAL",
-            targetWeightPct: 0,
-            targetAmount: 0,
-            reason: "TVL dropped 60.0% within 10m (threshold 50%) — Emergency Withdraw executed",
-          };
-        }
-        return {
-          ...p,
-          targetWeightPct: 100,
-          targetAmount: capitalUsdc,
-          reason: "Reallocated rescued funds into healthy Pool A",
-        };
-      })
-    );
-    setTvlSeries((prev) => [...prev.slice(0, -1), { minuteOffset: "Now", poolA: 20000, poolB: 8000 }]);
-    setLedger((prev) => [
-      {
-        id: `rescue-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        kind: "HCS_AUDIT",
-        amountHbar: -0.0001,
-        description:
-          "EMERGENCY_WITHDRAW_TRIGGERED: Pool B dropped 60% in <10m; rescued capital to Pool A",
-        status: "LOGGED",
-      },
-      ...prev,
-    ]);
-    setGuardrailTrace({
-      kind: "ALLOWED",
-      title: "Bloxchain Allowed: emergencyWithdraw() on Pool B -> deposit() on Pool A",
-      detail:
-        "GuardController verified Pool B & Pool A are whitelisted targets. Rescued liquidity within policy.",
-      selector: "0xdb2e21bc",
-      timestamp: new Date().toISOString(),
-    });
-    setBusyAction(null);
-  };
-
-  const handleResetPools = () => {
-    setPools(
-      INITIAL_POOLS.map((p) => ({
-        ...p,
-        targetAmount: Number(((capitalUsdc * p.targetWeightPct) / 100).toFixed(2)),
-      }))
-    );
-    setTvlSeries(BASELINE_TVL_SERIES);
-    fetchLiveNetwork();
-  };
-
-  const handleX402Scan = async () => {
-    setBusyAction("x402");
-    const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
-
-    try {
-      const res = await fetch(`${agentUrl}/api/x402/auto-pay`, { method: "POST" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.revenueEntry && data.costEntry) {
-          setLedger((prev) => [data.costEntry, data.revenueEntry, ...prev]);
-          setBusyAction(null);
-          return;
-        }
-      }
-    } catch {
-      // fallback below
-    }
-
-    setLedger((prev) => [
-      {
-        id: `rev-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        kind: "REVENUE_X402_FEE",
-        amountHbar: 0.25,
-        description: "HTTP 402 -> ExactHederaScheme protection fee (+0.25 HBAR)",
-        status: "DEMO_SIMULATED",
-      },
-      {
-        id: `cost-${Date.now() + 1}`,
-        timestamp: new Date().toISOString(),
-        kind: "COST_X402_ORACLE",
-        amountHbar: -0.02,
-        description: "Risk-oracle telemetry + inference cost (-0.02 HBAR)",
-        status: "DEMO_SIMULATED",
-      },
-      ...prev,
-    ]);
-    setBusyAction(null);
-  };
-
-  const handleTestGuardrail = async (mode: "ALLOWED" | "REJECTED") => {
-    setBusyAction(`guard-${mode}`);
-    const agentUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
-    try {
-      const res = await fetch(`${agentUrl}/api/bloxchain/test`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setGuardrailTrace({
-          kind: data.mode,
-          title: data.title,
-          detail: data.detail,
-          etherscanUrl: data.etherscanUrl,
-          timestamp: new Date().toISOString(),
-        });
-        setBusyAction(null);
-        return;
-      }
-    } catch {
-      // fallback below
-    }
-
-    if (mode === "ALLOWED") {
-      setGuardrailTrace({
-        kind: "ALLOWED",
-        title: "Bloxchain GuardController: ALLOWED USDC.approve(PoolA) on Sepolia",
-        detail:
-          "Verified on-chain in tx 0xcdb4ff...50dd via RuntimeRBAC + GuardController whitelist.",
-        selector: "0x095ea7b3",
-        etherscanUrl:
-          "https://sepolia.etherscan.io/tx/0xcdb4ff7557e5aa3a32c11fd29c60f0135e29ee85494f84e04c077dbf285350dd",
-        timestamp: new Date().toISOString(),
-      });
-    } else {
-      setGuardrailTrace({
-        kind: "REJECTED",
-        title: "Bloxchain GuardController: REJECTED unauthorized transfer(0x...dEaD)",
-        detail:
-          "On-chain revert (NoPermission): target address and ERC20 transfer selector are NOT permitted by RuntimeRBAC / GuardController.",
-        selector: "0xa9059cbb",
-        timestamp: new Date().toISOString(),
-      });
-    }
-    setBusyAction(null);
-  };
-
-  const weightedApyPct = useMemo(() => {
-    const totalW = pools.reduce((acc, p) => acc + p.targetWeightPct, 0);
-    if (totalW <= 0) return 0;
-    const weighted = pools.reduce((acc, p) => acc + (p.apyBps / 100) * p.targetWeightPct, 0);
-    return weighted / totalW;
-  }, [pools]);
-
-  const pnl = useMemo(() => {
-    let rev = 0;
-    let cost = 0;
-    for (const row of ledger) {
-      if (row.amountHbar >= 0) rev += row.amountHbar;
-      else cost += Math.abs(row.amountHbar);
-    }
-    return {
-      revenue: rev,
-      cost,
-      net: rev - cost,
-    };
-  }, [ledger]);
-
-  const poolBCritical = pools.some((p) => p.severity === "CRITICAL");
-
-  const renderPoolTableCard = () => (
-    <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
-      <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
-            Monitored Sepolia Yield Pools
-          </h2>
-          <p className="text-[13px] text-[#5c5c62] mt-0.5">
-            Real-time health &amp; capital allocation across whitelisted Sepolia pools.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSimulateDrain}
-            disabled={busyAction !== null}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#c41e3a] text-[#ffffff] text-[13px] font-medium hover:bg-[#a61830] transition-colors disabled:opacity-50"
-          >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            Simulate 60% Drain
-          </button>
-          <button
-            type="button"
-            onClick={handleResetPools}
-            className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#f5f5f7] border border-[#d2d2d7] text-[13px] font-medium text-[#1d1d1f] hover:bg-[#e8e8ed] transition-colors"
-          >
-            <RefreshCw className="w-3 h-3" />
-            Reset
-          </button>
-        </div>
-      </div>
-
-      {/* Desktop Table */}
-      <div className="hidden md:block">
-        <table className="w-full text-left border-collapse text-[13px]">
-          <thead>
-            <tr className="border-b border-[#e5e5ea] text-[13px] text-[#6e6e73]">
-              <th className="py-2.5 px-5 font-normal">Pool</th>
-              <th className="py-2.5 px-3 text-right font-normal">APY</th>
-              <th className="py-2.5 px-3 text-right font-normal">Live TVL</th>
-              <th className="py-2.5 px-3 text-right font-normal">10m Drop</th>
-              <th className="py-2.5 px-3 text-right font-normal">Allocation</th>
-              <th className="py-2.5 px-5 text-right font-normal">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#efeff4]">
-            {pools.map((pool) => {
-              const isCrit = pool.severity === "CRITICAL";
-              const allocUsd = (capitalUsdc * pool.targetWeightPct) / 100;
-              return (
-                <tr key={pool.poolId} className={isCrit ? "bg-[#fff8f9]" : "bg-[#ffffff]"}>
-                  <td className="py-3.5 px-5">
-                    <div className="font-medium text-[#1d1d1f] flex flex-wrap items-center gap-2">
-                      <span>{pool.poolName}</span>
-                      {pool.address.startsWith("0x") && (
-                        <a
-                          href={`https://sepolia.etherscan.io/address/${pool.address}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 text-[12px] font-mono text-[#0066cc] hover:underline"
-                        >
-                          {pool.address.slice(0, 6)}...{pool.address.slice(-4)}
-                          <ArrowUpRight className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-                    <div className="text-[13px] text-[#5c5c62] mt-0.5">{pool.reason}</div>
-                  </td>
-                  <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
-                    {(pool.apyBps / 100).toFixed(2)}%
-                  </td>
-                  <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
-                    ${pool.availableLiquidity.toLocaleString()}
-                  </td>
-                  <td
-                    className={`py-3.5 px-3 text-right tabular-nums font-medium ${
-                      pool.tvlDropPct >= 50 ? "text-[#c41e3a]" : "text-[#1d1d1f]"
-                    }`}
-                  >
-                    {pool.tvlDropPct.toFixed(1)}%
-                  </td>
-                  <td className="py-3.5 px-3 text-right tabular-nums">
-                    <div className="font-medium text-[#1d1d1f]">
-                      {pool.targetWeightPct.toFixed(1)}%
-                    </div>
-                    <div className="text-[12px] text-[#6e6e73]">
-                      ${allocUsd.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-5 text-right">
-                    {isCrit ? (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium whitespace-nowrap">
-                        <AlertTriangle className="w-3 h-3" />
-                        Exited
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium whitespace-nowrap">
-                        <ShieldCheck className="w-3 h-3" />
-                        Safe
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Mobile 2-line Card List (Zero horizontal scroll) */}
-      <div className="md:hidden divide-y divide-[#efeff4]">
-        {pools.map((pool) => {
-          const isCrit = pool.severity === "CRITICAL";
-          const allocUsd = (capitalUsdc * pool.targetWeightPct) / 100;
-          return (
-            <div key={pool.poolId} className={`px-5 py-3.5 space-y-1.5 ${isCrit ? "bg-[#fff8f9]" : ""}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[14px] font-medium text-[#1d1d1f]">{pool.poolName}</span>
-                {isCrit ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium">
-                    <AlertTriangle className="w-3 h-3" />
-                    Exited
-                  </span>
-                ) : (
-                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium">
-                    <ShieldCheck className="w-3 h-3" />
-                    Safe
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5c5c62] tabular-nums">
-                <span>
-                  APY {(pool.apyBps / 100).toFixed(2)}% · TVL ${pool.availableLiquidity.toLocaleString()} · Drop{" "}
-                  {pool.tvlDropPct.toFixed(1)}%
-                </span>
-                <span className="font-medium text-[#1d1d1f]">
-                  {pool.targetWeightPct.toFixed(1)}% ($
-                  {allocUsd.toLocaleString(undefined, { maximumFractionDigits: 0 })})
-                </span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </section>
+  const protocolsList = useMemo(
+    () => ["ALL", ...Array.from(new Set(pools.map((p) => p.protocol)))],
+    [pools]
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f5f5f7] text-[#1d1d1f]">
-      <AppleNav
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        sepoliaAccount={sepoliaAccount}
-        sepoliaBalance={sepoliaBalance}
-        hederaAccount={hederaAccount}
-        hederaBalance={hederaBalance}
-        onRunX402Scan={handleX402Scan}
-        busy={busyAction !== null}
-      />
-
-      {activeTab === "tour" ? (
-        <main className="flex-1">
-          <AppleProductTour
-            capitalUsdc={capitalUsdc}
-            onOpenConsole={() => setActiveTab("console")}
-            onSimulateFromTour={() => {
-              setActiveTab("console");
-              void handleSimulateDrain();
-            }}
-          />
-        </main>
-      ) : (
-        <main className="flex-1 max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-          {/* Title & Finding Row */}
-          <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="min-h-screen bg-[#F6F7F5] text-[#0F172A]">
+      {/* Top Telemetry Bar */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
             <div>
-              <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#1d1d1f] leading-tight">
-                {activeTab === "console"
-                  ? "Portfolio & Exploit Defense"
-                  : activeTab === "telemetry"
-                  ? "Pool Liquidity & Velocity"
-                  : "Guardrails & ENSv2 Policy"}
-              </h1>
-              <p className="text-[14px] text-[#5c5c62] mt-1">
-                {poolBCritical
-                  ? "Tripwire fired: Pool B dropped 60.0% inside 10m; capital evacuated to Safe Pool A."
-                  : `All monitored pools healthy · Weighted return ${weightedApyPct.toFixed(
-                      2
-                    )}% APY across ${pools.length} Sepolia vaults.`}
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold tracking-tight">SentinelYield</h1>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                  <Radio className="h-3 w-3 animate-pulse" />
+                  LIVE ON-CHAIN DISCOVERY
+                </span>
+                {agentOnline && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-mono text-slate-600">
+                    Monitor #{scanCount}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                Real-Time Multi-Protocol Pool Discovery • Optimal Yield Selection • Active Stake Anomaly Defense
               </p>
             </div>
-
-            <div className="flex items-center gap-3 text-[12px] text-[#6e6e73] tabular-nums">
-              {lastSyncedAt && (
-                <span>Synced {new Date(lastSyncedAt).toLocaleTimeString()}</span>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveTab("tour")}
-                className="text-[#0066cc] font-medium hover:underline"
-              >
-                View Product Tour
-              </button>
-            </div>
           </div>
 
-          {/* Divided KPI Strip */}
-          <section
-            aria-label="Portfolio headline metrics"
-            className="grid grid-cols-2 lg:grid-cols-4 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl divide-y lg:divide-y-0 lg:divide-x divide-[#efeff4]"
-          >
-            <div className="p-4 sm:p-5">
-              <div className="text-[13px] text-[#5c5c62]">Protected Principal</div>
-              <div className="mt-1.5 text-[22px] sm:text-[30px] font-semibold tracking-[-0.02em] text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
-                ${capitalUsdc.toLocaleString()}{" "}
-                <span className="text-[13px] font-normal text-[#6e6e73]">mUSDC</span>
-              </div>
-              <div className="mt-1.5 text-[13px] text-[#6e6e73]">
-                Governed by Bloxchain BasicAccount
-              </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1">
+              <span className="text-slate-500">Hedera:</span>{" "}
+              <span className="font-semibold text-slate-800">{hederaAccount}</span>
+              {hederaBalance !== null && (
+                <span className="ml-1.5 text-emerald-700">{hederaBalance} HBAR</span>
+              )}
             </div>
-
-            <div className="p-4 sm:p-5">
-              <div className="text-[13px] text-[#5c5c62]">Portfolio Yield</div>
-              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
-                {weightedApyPct.toFixed(2)}%{" "}
-                <span className="text-[13px] font-normal text-[#6e6e73]">APY</span>
-              </div>
-              <div className="mt-1.5 text-[13px] text-[#5c5c62] tabular-nums">
-                Est. +${((capitalUsdc * weightedApyPct) / 100).toFixed(0)}/yr
-              </div>
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1">
+              <span className="text-slate-500">Sepolia:</span>{" "}
+              <span className="font-semibold text-slate-800">
+                {sepoliaAccount.slice(0, 6)}...{sepoliaAccount.slice(-4)}
+              </span>
+              {sepoliaBalance !== null && (
+                <span className="ml-1.5 text-emerald-700">{sepoliaBalance} ETH</span>
+              )}
             </div>
-
-            <div className="p-4 sm:p-5">
-              <div className="text-[13px] text-[#5c5c62]">Exploit Tripwire</div>
-              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1d1d1f] tabular-nums leading-none whitespace-nowrap">
-                50% <span className="text-[13px] font-normal text-[#6e6e73]">/ 10 min</span>
-              </div>
-              <div
-                className={`mt-1.5 text-[13px] font-medium ${
-                  poolBCritical ? "text-[#c41e3a]" : "text-[#1e7e48]"
-                }`}
-              >
-                {poolBCritical ? "Triggered: Pool B exited" : "Armed & watching"}
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-5">
-              <div className="text-[13px] text-[#5c5c62]">Agent Net P&amp;L</div>
-              <div className="mt-1.5 text-[22px] sm:text-[24px] font-semibold text-[#1e7e48] tabular-nums leading-none whitespace-nowrap">
-                +{pnl.net.toFixed(4)}{" "}
-                <span className="text-[13px] font-normal text-[#6e6e73]">HBAR</span>
-              </div>
-              <div className="mt-1.5 text-[13px] text-[#6e6e73] tabular-nums">
-                Rev {pnl.revenue.toFixed(2)} - Cost {pnl.cost.toFixed(2)}
-              </div>
-            </div>
-          </section>
-
-          {/* CONSOLE VIEW */}
-          {activeTab === "console" && (
-            <div className="space-y-5">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-                <section className="lg:col-span-7 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5 flex flex-col justify-between">
-                  <div>
-                    <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-1">
-                      10-Minute Liquidity Velocity &amp; Tripwire
-                    </h2>
-                    <p className="text-[13px] text-[#5c5c62] mb-4">
-                      Tracks rolling 10m peak TVL against the 50% emergency withdrawal floor.
-                    </p>
-                    <TvlVelocityChart
-                      points={tvlSeries}
-                      thresholdUsd={10000}
-                      poolBCritical={poolBCritical}
-                    />
-                  </div>
-                </section>
-
-                <section className="lg:col-span-5 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5 flex flex-col justify-between gap-4">
-                  <div className="space-y-4">
-                    <div>
-                      <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
-                        Autonomous Capital Allocator
-                      </h2>
-                      <p className="text-[13px] text-[#5c5c62] mt-0.5">
-                        Weights capital by risk-adjusted yield score; shifts 100% safe on breach.
-                      </p>
-                    </div>
-
-                    <AllocationSplitBar
-                      capitalUsdc={capitalUsdc}
-                      onChangeCapital={setCapitalUsdc}
-                      pools={pools}
-                      weightedApyPct={weightedApyPct}
-                    />
-                  </div>
-
-                  <div className="pt-3 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12px] text-[#6e6e73]">
-                      {poolBCritical
-                        ? "Pool B excluded after 60% drop."
-                        : "Test emergency rescue live on-screen:"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={poolBCritical ? handleResetPools : handleSimulateDrain}
-                      disabled={busyAction !== null}
-                      className={`h-8 px-4 rounded-full text-[12px] font-medium transition-colors ${
-                        poolBCritical
-                          ? "bg-[#f5f5f7] text-[#1d1d1f] border border-[#d2d2d7] hover:bg-[#e8e8ed]"
-                          : "bg-[#c41e3a] text-[#ffffff] hover:bg-[#a61830]"
-                      }`}
-                    >
-                      {poolBCritical ? "Restore Healthy Pools" : "Simulate 60% Drain (Pool B)"}
-                    </button>
-                  </div>
-                </section>
-              </div>
-
-              {renderPoolTableCard()}
-
-              <EnsGuardrailPanel
-                ensInput={ensInput}
-                onChangeEnsInput={setEnsInput}
-                onResolveEns={handleResolveEns}
-                ensLoading={ensLoading}
-                ensResult={ensResult}
-                bloxchainAccount={bloxchainAccount}
-                guardrailTrace={guardrailTrace}
-                onTestGuardrail={handleTestGuardrail}
-                busyAction={busyAction}
-              />
-
-              <HederaLedgerPanel
-                bonzoMarkets={bonzoMarkets}
-                ledger={ledger}
-                revenueHbar={pnl.revenue}
-                costHbar={pnl.cost}
-                netHbar={pnl.net}
-                onRefreshNetwork={fetchLiveNetwork}
-                onRunX402Scan={handleX402Scan}
-                busy={busyAction !== null}
-              />
-            </div>
-          )}
-
-          {/* TELEMETRY VIEW */}
-          {activeTab === "telemetry" && (
-            <div className="space-y-5">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                <section className="lg:col-span-7 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5">
-                  <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-1">
-                    10-Minute Liquidity Velocity &amp; Tripwire
-                  </h2>
-                  <p className="text-[13px] text-[#5c5c62] mb-4">
-                    Live rolling window across Sepolia GuardedYieldPool instances.
-                  </p>
-                  <TvlVelocityChart
-                    points={tvlSeries}
-                    thresholdUsd={10000}
-                    poolBCritical={poolBCritical}
-                  />
-                </section>
-
-                <section className="lg:col-span-5 bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-5">
-                  <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight mb-3">
-                    Capital Allocation Split
-                  </h2>
-                  <AllocationSplitBar
-                    capitalUsdc={capitalUsdc}
-                    onChangeCapital={setCapitalUsdc}
-                    pools={pools}
-                    weightedApyPct={weightedApyPct}
-                  />
-                </section>
-              </div>
-
-              {renderPoolTableCard()}
-
-              <HederaLedgerPanel
-                bonzoMarkets={bonzoMarkets}
-                ledger={ledger}
-                revenueHbar={pnl.revenue}
-                costHbar={pnl.cost}
-                netHbar={pnl.net}
-                onRefreshNetwork={fetchLiveNetwork}
-                onRunX402Scan={handleX402Scan}
-                busy={busyAction !== null}
-              />
-            </div>
-          )}
-
-          {/* GUARDRAILS & ENSV2 VIEW */}
-          {activeTab === "guardrails" && (
-            <div className="space-y-5">
-              <EnsGuardrailPanel
-                ensInput={ensInput}
-                onChangeEnsInput={setEnsInput}
-                onResolveEns={handleResolveEns}
-                ensLoading={ensLoading}
-                ensResult={ensResult}
-                bloxchainAccount={bloxchainAccount}
-                guardrailTrace={guardrailTrace}
-                onTestGuardrail={handleTestGuardrail}
-                busyAction={busyAction}
-              />
-              {renderPoolTableCard()}
-            </div>
-          )}
-        </main>
-      )}
-
-      {/* Clean Apple-style Footer */}
-      <footer className="border-t border-[#e5e5ea] bg-[#ffffff] mt-auto">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e73]">
-          <span>SentinelYield · ETHGlobal Agentic Markets (Classic Track)</span>
-          <div className="flex flex-wrap items-center gap-4">
-            <span>Hedera Testnet: {hederaAccount}</span>
-            <span>
-              Sepolia: {sepoliaAccount.slice(0, 8)}...{sepoliaAccount.slice(-6)}
-            </span>
+            <button
+              onClick={() => void syncLivePools(true)}
+              disabled={loadingPools || busyAction !== null}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 font-sans text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingPools ? "animate-spin" : ""}`} />
+              Scan On-Chain Now
+            </button>
           </div>
         </div>
-      </footer>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+        {actionBanner && (
+          <div
+            className={`flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3.5 text-xs ${
+              actionBanner.tone === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : actionBanner.tone === "error"
+                  ? "border-rose-200 bg-rose-50 text-rose-900"
+                  : "border-slate-200 bg-white text-slate-800"
+            }`}
+          >
+            <div>
+              <p className="font-semibold">{actionBanner.title}</p>
+              <p className="mt-0.5 opacity-90">{actionBanner.detail}</p>
+            </div>
+            <div className="flex items-center gap-3 font-mono">
+              {actionBanner.etherscanUrl && (
+                <a
+                  href={actionBanner.etherscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  Etherscan <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
+              )}
+              {actionBanner.hashscanUrl && (
+                <a
+                  href={actionBanner.hashscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  HashScan HCS <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Primary Action Grid: Best Pool Selection vs Live Staked Position Monitor */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Card 1: Dynamic Optimal Pool Selection & Real Staking */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-emerald-600" />
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Autonomous Optimal Pool Selector
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Evaluates {pools.length} live reserves discovered from on-chain registries (zero fixed .env pools) and blocks high-APY pools showing utilization or TVL anomalies.
+                </p>
+              </div>
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+                {criticalPools.length} CRITICAL Filtered
+              </span>
+            </div>
+
+            {bestStakeablePool ? (
+              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                      #1 Risk-Adjusted Healthy Target
+                    </span>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      {bestStakeablePool.poolName}{" "}
+                      <span className="text-xs font-normal text-slate-500">
+                        ({bestStakeablePool.protocol} • {bestStakeablePool.chain})
+                      </span>
+                    </h3>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="text-xl font-bold tabular-nums text-emerald-700">
+                      {(bestStakeablePool.apyBps / 100).toFixed(2)}% APY
+                    </div>
+                    <div className="text-[11px] text-slate-600 tabular-nums">
+                      Util {(bestStakeablePool.utilizationBps / 100).toFixed(1)}% • Score{" "}
+                      {bestStakeablePool.riskAdjustedScore.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-emerald-200/70 pt-3 text-xs font-mono">
+                  <div>
+                    <div className="text-slate-500 font-sans">Available Cash</div>
+                    <div className="font-semibold tabular-nums">
+                      {formatCompact(bestStakeablePool.availableLiquidity)} {bestStakeablePool.symbol}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 font-sans">My On-Chain Stake</div>
+                    <div className="font-semibold tabular-nums text-emerald-700">
+                      {bestStakeablePool.userStaked.toFixed(4)} {bestStakeablePool.symbol}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500 font-sans">Pool Contract</div>
+                    <div className="truncate font-semibold">
+                      {bestStakeablePool.address.slice(0, 6)}...{bestStakeablePool.address.slice(-4)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <div className="flex items-center rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      value={stakeAmount}
+                      onChange={(e) => setStakeAmount(e.target.value)}
+                      className="w-20 font-mono font-semibold text-slate-900 focus:outline-none"
+                      aria-label="Stake amount"
+                    />
+                    <span className="ml-1 font-mono text-slate-500">{bestStakeablePool.symbol}</span>
+                  </div>
+                  <button
+                    onClick={() => void handleStakePool()}
+                    disabled={busyAction !== null}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <Coins className="h-3.5 w-3.5" />
+                    {busyAction === "stake-auto"
+                      ? "Staking On-Chain..."
+                      : `Stake Optimal Pool (${bestStakeablePool.symbol}) On-Chain`}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                {loadingPools
+                  ? "Querying live protocol registries on Sepolia & Hedera Testnet..."
+                  : "No healthy stakeable pools currently pass all anomaly guardrails."}
+              </div>
+            )}
+
+            {criticalPools.length > 0 && (
+              <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  <strong>Anomalies Avoided Automatically:</strong> Agent rejected{" "}
+                  {criticalPools.slice(0, 3).map((p) => `${p.poolName} (${(p.apyBps / 100).toFixed(1)}% APY, ${(p.utilizationBps / 100).toFixed(1)}% util)`).join(", ")}
+                  {criticalPools.length > 3 ? ` + ${criticalPools.length - 3} more` : ""}.
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: Real-Time Active Staked Position Monitor */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-slate-700" />
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    Active Staked Pool Anomaly Monitor
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  Continuously watches every pool holding your live on-chain stake for ≥50% TVL drops (10m window), ≥95% utilization spikes, or reserve freezes — triggering real Pool.withdraw().
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  stakedPools.some((p) => p.severity === "CRITICAL")
+                    ? "bg-rose-100 text-rose-700"
+                    : stakedPools.length > 0
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {stakedPools.length} Staked {stakedPools.length === 1 ? "Pool" : "Pools"}
+              </span>
+            </div>
+
+            {stakedPools.length > 0 ? (
+              <div className="mt-4 space-y-3">
+                {stakedPools.map((sp) => (
+                  <div
+                    key={sp.poolId}
+                    className={`rounded-lg border p-3.5 ${
+                      sp.severity === "CRITICAL"
+                        ? "border-rose-300 bg-rose-50"
+                        : "border-slate-200 bg-slate-50/70"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{sp.poolName}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              sp.severity === "CRITICAL"
+                                ? "bg-rose-200 text-rose-800"
+                                : sp.severity === "WARNING"
+                                  ? "bg-amber-200 text-amber-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {sp.severity === "SAFE" ? "MONITORING • SAFE" : sp.severity}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{sp.reason}</p>
+                      </div>
+                      <button
+                        onClick={() => void handleWithdrawPool(sp.poolId)}
+                        disabled={busyAction !== null}
+                        className="rounded-md border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        {busyAction === `withdraw-${sp.poolId}`
+                          ? "Withdrawing..."
+                          : "Emergency Withdraw On-Chain"}
+                      </button>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-4 gap-2 border-t border-slate-200 pt-2.5 text-xs font-mono">
+                      <div>
+                        <div className="font-sans text-slate-500">Live Stake</div>
+                        <div className="font-semibold tabular-nums text-emerald-700">
+                          {sp.userStaked.toFixed(4)} {sp.symbol}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-slate-500">Live APY</div>
+                        <div className="font-semibold tabular-nums">
+                          {(sp.apyBps / 100).toFixed(2)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-slate-500">Utilization</div>
+                        <div className="font-semibold tabular-nums">
+                          {(sp.utilizationBps / 100).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-slate-500">10m TVL Drop</div>
+                        <div className="font-semibold tabular-nums">
+                          {(sp.tvlDropPct ?? 0).toFixed(1)}%
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50/50 px-4 py-8 text-center">
+                <ShieldCheck className="h-6 w-6 text-slate-400" />
+                <p className="mt-2 text-xs font-medium text-slate-700">
+                  No Active On-Chain Stake Monitored Yet
+                </p>
+                <p className="mt-1 max-w-sm text-[11px] text-slate-500">
+                  Click &quot;Stake Optimal Pool On-Chain&quot; on the left to supply testnet assets into the #1 discovered pool; the real-time monitor will immediately begin guarding your live aToken position.
+                </p>
+              </div>
+            )}
+
+            <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+              <span>Policy: Max TVL Drop ≥50% (10m) | Max Util ≥95%</span>
+              <span>
+                Last RPC sync:{" "}
+                {lastUpdatedMs ? new Date(lastUpdatedMs).toLocaleTimeString() : "pending..."}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Discovered On-Chain Pools Table */}
+        <section className="rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Live On-Chain Discovered Yield Pools ({filteredPools.length} of {pools.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Queried dynamically from Aave V3 PoolAddressesProvider, Compound V3 Comet, and Bonzo Finance ProtocolDataProvider.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                {protocolsList.map((proto) => (
+                  <button
+                    key={proto}
+                    onClick={() => setProtocolFilter(proto)}
+                    className={`rounded px-2.5 py-1 font-medium transition ${
+                      protocolFilter === proto
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {proto}
+                  </button>
+                ))}
+              </div>
+              <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                {(["ALL", "SAFE", "CRITICAL"] as const).map((hf) => (
+                  <button
+                    key={hf}
+                    onClick={() => setHealthFilter(hf)}
+                    className={`rounded px-2 py-1 font-medium ${
+                      healthFilter === hf
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    {hf}
+                  </button>
+                ))}
+              </div>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter symbol..."
+                  className="w-36 rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="px-4 py-2.5">Pool / Protocol</th>
+                  <th className="px-4 py-2.5">Chain</th>
+                  <th className="px-4 py-2.5 text-right">Available Cash</th>
+                  <th className="px-4 py-2.5 text-right">Utilization</th>
+                  <th className="px-4 py-2.5 text-right">Supply APY</th>
+                  <th className="px-4 py-2.5 text-right">My Stake</th>
+                  <th className="px-4 py-2.5">Anomaly Guard</th>
+                  <th className="px-4 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredPools.map((pool) => {
+                  const isBest = bestStakeablePool?.poolId === pool.poolId;
+                  return (
+                    <tr
+                      key={pool.poolId}
+                      className={`hover:bg-slate-50/70 ${
+                        pool.userStaked > 0
+                          ? "bg-emerald-50/30"
+                          : isBest
+                            ? "bg-emerald-50/20"
+                            : ""
+                      }`}
+                    >
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-900">{pool.poolName}</span>
+                          {isBest && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              #1 OPTIMAL
+                            </span>
+                          )}
+                          {pool.userStaked > 0 && (
+                            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              STAKED
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500">
+                          {pool.protocol} • {pool.tokenAddress.slice(0, 6)}...
+                          {pool.tokenAddress.slice(-4)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">{pool.chain}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        {formatCompact(pool.availableLiquidity)} {pool.symbol}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        <span
+                          className={
+                            pool.utilizationBps >= 9500
+                              ? "font-semibold text-rose-600"
+                              : pool.utilizationBps >= 8000
+                                ? "text-amber-600"
+                                : "text-slate-700"
+                          }
+                        >
+                          {(pool.utilizationBps / 100).toFixed(1)}%
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-emerald-700">
+                        {(pool.apyBps / 100).toFixed(2)}%
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        {pool.userStaked > 0 ? (
+                          <span className="font-semibold text-emerald-700">
+                            {pool.userStaked.toFixed(4)} {pool.symbol}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">0.00</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5">
+                          {pool.severity === "SAFE" ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          ) : pool.severity === "WARNING" ? (
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                          )}
+                          <span className="max-w-[210px] truncate text-[11px] text-slate-600" title={pool.reason}>
+                            {pool.reason}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {pool.userStaked > 0 ? (
+                          <button
+                            onClick={() => void handleWithdrawPool(pool.poolId)}
+                            disabled={busyAction !== null}
+                            className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            Withdraw
+                          </button>
+                        ) : pool.stakeSupported && pool.severity !== "CRITICAL" ? (
+                          <button
+                            onClick={() => void handleStakePool(pool.poolId)}
+                            disabled={busyAction !== null}
+                            className="rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                          >
+                            Stake
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            {pool.severity === "CRITICAL" ? "Blocked" : "Read-Only"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Bottom Governance, Real-Time Monitor Log, and x402 / ENSv2 Panel */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          {/* Monitor Feed */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Radio className="h-4 w-4 text-emerald-600" />
+                Live Pool Monitor Heartbeat
+              </h3>
+              <span className="font-mono text-[11px] text-slate-500">
+                Scans: {scanCount}
+              </span>
+            </div>
+            <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
+              {monitorEvents.length === 0 ? (
+                <p className="text-slate-500">
+                  {agentOnline
+                    ? "Waiting for next monitor event..."
+                    : "Start agent server to view real-time background monitor ticks and auto-exit events."}
+                </p>
+              ) : (
+                monitorEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className={`rounded-md border p-2.5 ${
+                      ev.type === "AUTO_EMERGENCY_EXIT" || ev.type === "ANOMALY_ALERT"
+                        ? "border-rose-200 bg-rose-50"
+                        : ev.type === "STAKE" || ev.type === "WITHDRAW"
+                          ? "border-emerald-200 bg-emerald-50/50"
+                          : "border-slate-100 bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
+                      <span className="font-semibold text-slate-700">{ev.type}</span>
+                      <span>{new Date(ev.timestampMs).toLocaleTimeString()}</span>
+                    </div>
+                    <p className="mt-1 text-slate-700">{ev.message}</p>
+                    {(ev.etherscanUrl || ev.hcsHashscanUrl) && (
+                      <div className="mt-1 flex gap-3 font-mono text-[11px]">
+                        {ev.etherscanUrl && (
+                          <a
+                            href={ev.etherscanUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-emerald-700 underline"
+                          >
+                            Sepolia Tx
+                          </a>
+                        )}
+                        {ev.hcsHashscanUrl && (
+                          <a
+                            href={ev.hcsHashscanUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-slate-700 underline"
+                          >
+                            HCS #{ev.hcsSequenceNumber}
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* ParticleCS Bloxchain GuardController */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Lock className="h-4 w-4 text-slate-700" />
+                Bloxchain GuardController (Sepolia)
+              </h3>
+              <span className="font-mono text-[11px] text-slate-500">
+                {bloxchainAccount.slice(0, 6)}...{bloxchainAccount.slice(-4)}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              On-chain RBAC & selector allowlist enforced via ParticleCS BasicAccount before every guarded meta-transaction.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => void handleBloxchainTest("ALLOWED")}
+                disabled={busyAction !== null}
+                className="flex-1 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+              >
+                {busyAction === "blox-ALLOWED" ? "Executing..." : "Run ALLOWED Tx"}
+              </button>
+              <button
+                onClick={() => void handleBloxchainTest("REJECTED")}
+                disabled={busyAction !== null}
+                className="flex-1 rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                {busyAction === "blox-REJECTED" ? "Probing..." : "Run REJECTED Tx"}
+              </button>
+            </div>
+            {guardrailTrace && (
+              <div
+                className={`mt-3 rounded-lg border p-3 text-xs ${
+                  guardrailTrace.kind === "ALLOWED"
+                    ? "border-emerald-200 bg-emerald-50/50"
+                    : "border-rose-200 bg-rose-50/50"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 font-semibold">
+                  {guardrailTrace.kind === "ALLOWED" ? (
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <ShieldAlert className="h-4 w-4 text-rose-600" />
+                  )}
+                  <span>{guardrailTrace.title}</span>
+                </div>
+                <p className="mt-1 font-mono text-[11px] text-slate-600 break-all">
+                  {guardrailTrace.detail}
+                </p>
+                {guardrailTrace.etherscanUrl && (
+                  <a
+                    href={guardrailTrace.etherscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 underline"
+                  >
+                    View on Sepolia Etherscan <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* ENSv2 Identity & Hedera x402 P&L */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                ENSv2 Identity & Hedera x402 P&amp;L
+              </h3>
+              <form onSubmit={handleResolveEns} className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={ensInput}
+                  onChange={(e) => setEnsInput(e.target.value)}
+                  placeholder="sentinelyield.eth"
+                  className="flex-1 rounded-md border border-slate-300 px-2.5 py-1.5 font-mono text-xs focus:border-emerald-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={ensLoading}
+                  className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {ensLoading ? "..." : "Resolve"}
+                </button>
+              </form>
+              {ensResult && (
+                <div className="mt-2 rounded border border-slate-200 bg-slate-50 p-2 font-mono text-[11px]">
+                  <div>
+                    <span className="text-slate-500">{ensResult.ensName}:</span>{" "}
+                    {ensResult.resolvedAddress || "Not yet claimed on Sepolia"}
+                  </div>
+                  {ensResult.records?.maxTvlDropPct && (
+                    <div className="text-emerald-700">
+                      Policy: drop ≤{ensResult.records.maxTvlDropPct}% / {ensResult.records.windowSec}s
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-200 pt-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  Hedera x402 Settlement (Real Testnet)
+                </span>
+                {pnlSummary && (
+                  <span
+                    className={`font-mono text-xs font-bold ${
+                      pnlSummary.isProfitable ? "text-emerald-700" : "text-rose-600"
+                    }`}
+                  >
+                    Net {pnlSummary.netProfitHbar >= 0 ? "+" : ""}
+                    {pnlSummary.netProfitHbar.toFixed(4)} HBAR
+                  </span>
+                )}
+              </div>
+              <button
+                onClick={() => void handleX402AutoPay()}
+                disabled={busyAction !== null}
+                className="mt-2 w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+              >
+                {busyAction === "x402"
+                  ? "Settling HTTP 402 via ExactHederaScheme..."
+                  : "Settle Paid x402 Protection Call (0.25 HBAR)"}
+              </button>
+              {ledger.length > 0 && (
+                <div className="mt-2 max-h-28 space-y-1 overflow-y-auto font-mono text-[10px]">
+                  {ledger.slice(0, 4).map((row) => (
+                    <div key={row.id} className="flex items-center justify-between text-slate-600">
+                      <span className="truncate pr-2">{row.description}</span>
+                      <span
+                        className={
+                          row.amountHbar >= 0 ? "text-emerald-700 shrink-0" : "text-rose-600 shrink-0"
+                        }
+                      >
+                        {row.amountHbar >= 0 ? `+${row.amountHbar}` : row.amountHbar} HBAR
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
   );
 }

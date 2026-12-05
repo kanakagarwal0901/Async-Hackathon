@@ -1,13 +1,13 @@
 import cors from "cors";
 import * as dotenv from "dotenv";
 import express from "express";
-import { createPublicClient, formatUnits, http, parseAbi } from "viem";
-import { sepolia } from "viem/chains";
-import { PoolAnomalyDetector, PoolSnapshot } from "./anomalyDetector.js";
+import { PoolAnomalyDetector } from "./anomalyDetector.js";
 import { BloxchainPoolExecutor } from "./bloxchainExecutor.js";
-import { fetchBonzoTestnetMarkets } from "./bonzoService.js";
 import { resolveAgentEnsOnSepolia } from "./ensService.js";
 import { HederaAgentService } from "./hederaService.js";
+import { getAgentSepoliaAddress } from "./poolDiscovery.js";
+import { PoolMonitorService } from "./poolMonitor.js";
+import { RealPoolStaker } from "./realStaker.js";
 import { HederaX402Engine } from "./x402Hedera.js";
 
 dotenv.config();
@@ -20,14 +20,6 @@ const PORT = Number(process.env.PORT || 4020);
 const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
 
-const POOL_ABI = parseAbi([
-  "function poolName() view returns (string)",
-  "function apyBps() view returns (uint256)",
-  "function availableLiquidity() view returns (uint256)",
-  "function totalAssets() view returns (uint256)",
-  "function utilizationBps() view returns (uint256)",
-]);
-
 const detector = new PoolAnomalyDetector({
   maxTvlDropPct: 50,
   windowMs: 10 * 60 * 1000,
@@ -35,99 +27,22 @@ const detector = new PoolAnomalyDetector({
 const hedera = new HederaAgentService();
 const x402Engine = new HederaX402Engine();
 const bloxchain = new BloxchainPoolExecutor();
-
-let managedCapitalUsdc = 10_000;
-let lastSnapshots: PoolSnapshot[] = [
-  {
-    poolId: "sepolia-pool-a",
-    poolName: "Aave-Style Safe Yield Pool (Pool A)",
-    chain: "sepolia",
-    address:
-      process.env.YIELD_POOL_A_ADDRESS?.trim() || "0x0000000000000000000000000000000000000000",
-    timestampMs: Date.now(),
-    availableLiquidity: 20_000,
-    totalAssets: 20_000,
-    utilizationBps: 3200,
-    apyBps: 680,
-    oraclePriceUsd: 1.0,
-  },
-  {
-    poolId: "sepolia-pool-b",
-    poolName: "High-Yield Variable Pool (Pool B)",
-    chain: "sepolia",
-    address:
-      process.env.YIELD_POOL_B_ADDRESS?.trim() || "0x0000000000000000000000000000000000000000",
-    timestampMs: Date.now(),
-    availableLiquidity: 20_000,
-    totalAssets: 20_000,
-    utilizationBps: 4500,
-    apyBps: 1450,
-    oraclePriceUsd: 1.0,
-  },
-];
-
-async function refreshPoolsFromSepolia(): Promise<PoolSnapshot[]> {
-  const poolA = process.env.YIELD_POOL_A_ADDRESS?.trim() as `0x${string}` | undefined;
-  const poolB = process.env.YIELD_POOL_B_ADDRESS?.trim() as `0x${string}` | undefined;
-  if (!poolA || !poolB) {
-    return lastSnapshots.map((s) => ({ ...s, timestampMs: Date.now() }));
-  }
-
-  const client = createPublicClient({ chain: sepolia, transport: http(SEPOLIA_RPC_URL) });
-  const entries: Array<{ id: string; address: `0x${string}` }> = [
-    { id: "sepolia-pool-a", address: poolA },
-    { id: "sepolia-pool-b", address: poolB },
-  ];
-
-  const results: PoolSnapshot[] = [];
-  for (const item of entries) {
-    try {
-      const [poolName, apyBps, avail, total, util] = await Promise.all([
-        client.readContract({ address: item.address, abi: POOL_ABI, functionName: "poolName" }),
-        client.readContract({ address: item.address, abi: POOL_ABI, functionName: "apyBps" }),
-        client.readContract({
-          address: item.address,
-          abi: POOL_ABI,
-          functionName: "availableLiquidity",
-        }),
-        client.readContract({ address: item.address, abi: POOL_ABI, functionName: "totalAssets" }),
-        client.readContract({
-          address: item.address,
-          abi: POOL_ABI,
-          functionName: "utilizationBps",
-        }),
-      ]);
-
-      results.push({
-        poolId: item.id,
-        poolName,
-        chain: "sepolia",
-        address: item.address,
-        timestampMs: Date.now(),
-        availableLiquidity: Number(formatUnits(avail, 6)),
-        totalAssets: Number(formatUnits(total, 6)),
-        utilizationBps: Number(util),
-        apyBps: Number(apyBps),
-        oraclePriceUsd: 1.0,
-      });
-    } catch {
-      const existing = lastSnapshots.find((s) => s.poolId === item.id);
-      if (existing) results.push({ ...existing, timestampMs: Date.now() });
-    }
-  }
-
-  lastSnapshots = results;
-  return results;
-}
+const staker = new RealPoolStaker();
+const monitor = new PoolMonitorService(detector, staker, hedera);
 
 app.get("/api/health", (_req, res) => {
+  const snapshotState = monitor.getSnapshotState();
   res.json({
     ok: true,
-    service: "SentinelYield Agent",
+    service: "SentinelYield Autonomous Pool Discovery & Protection Agent",
     hederaAccountId: process.env.HEDERA_ACCOUNT_ID || "0.0.11073932",
+    sepoliaAddress: getAgentSepoliaAddress(),
+    governedAccount: bloxchain.getGovernedAccount(),
     capabilities: {
       bloxchainOnChainReady: bloxchain.isConfigured(),
       hederaX402Ready: x402Engine.isConfigured(),
+      realStakerReady: staker.isConfigured(),
+      monitorActive: snapshotState.monitor.active,
     },
     policy: detector.getPolicy(),
   });
@@ -143,70 +58,206 @@ app.get("/api/ens/resolve", async (req, res) => {
   res.json(result);
 });
 
-app.get("/api/pools/state", async (_req, res) => {
-  const snapshots = await refreshPoolsFromSepolia();
-  const evaluations = snapshots.map((s) => detector.evaluate(s));
-  const recommendations = detector.recommendAllocations(
-    snapshots,
-    evaluations,
-    managedCapitalUsdc
-  );
-  const [bonzo, governedPositions] = await Promise.all([
-    fetchBonzoTestnetMarkets(),
-    bloxchain.readGovernedPositions(),
-  ]);
+/**
+ * Discovers live on-chain pools across Aave V3 Sepolia, Compound V3 Sepolia,
+ * and Bonzo Finance Hedera Testnet — zero fixed pool addresses in .env.
+ */
+app.get("/api/pools/discover", async (req, res) => {
+  try {
+    const forceFresh = req.query.fresh === "1" || monitor.getSnapshotState().discovery.pools.length === 0;
+    const state = forceFresh ? await monitor.scanNow("Live on-chain pool discovery") : monitor.getSnapshotState();
+    res.json({
+      policy: detector.getPolicy(),
+      ...state,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to discover live on-chain pools",
+    });
+  }
+});
 
+app.get("/api/monitor/status", (_req, res) => {
   res.json({
-    managedCapitalUsdc,
     policy: detector.getPolicy(),
-    snapshots,
-    evaluations,
-    recommendations,
-    governedPositions,
-    bonzoTestnet: bonzo,
+    ...monitor.getSnapshotState(),
   });
 });
 
 /**
- * Executes a real Bloxchain-governed capital allocation into Pool A & Pool B on Sepolia.
+ * Triggers an immediate real-time on-chain scan of all discovered & staked pools.
+ * Automatically executes emergency withdraw on any staked pool breaching anomaly rules.
  */
-app.post("/api/bloxchain/allocate", async (req, res) => {
+app.post("/api/monitor/scan", async (req, res) => {
   try {
-    const capital = Math.max(100, Number(req.body?.capitalUsdc || managedCapitalUsdc));
-    managedCapitalUsdc = capital;
-
-    const snapshots = await refreshPoolsFromSepolia();
-    const evaluations = snapshots.map((s) => detector.evaluate(s));
-    const recommendations = detector.recommendAllocations(snapshots, evaluations, capital);
-
-    const amountA = recommendations.find((r) => r.poolId === "sepolia-pool-a")?.targetAmount ?? 0;
-    const amountB = recommendations.find((r) => r.poolId === "sepolia-pool-b")?.targetAmount ?? 0;
-
-    let txDetails = null;
-    if (bloxchain.isConfigured()) {
-      txDetails = await bloxchain.allocateGovernedCapitalOnChain(amountA, amountB);
-    }
-
-    const audit = await hedera.logAuditEvent("BLOXCHAIN_POOL_ALLOCATION", {
-      capital,
-      amountA,
-      amountB,
-      txDetails,
-    });
-
+    const reason = typeof req.body?.reason === "string" ? req.body.reason : "On-demand real-time scan";
+    const state = await monitor.scanNow(reason);
     res.json({
-      onChain: bloxchain.isConfigured(),
-      recommendations,
-      txDetails,
-      audit,
+      policy: detector.getPolicy(),
+      ...state,
     });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Allocation failed" });
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Monitor scan failed",
+    });
   }
 });
 
 /**
- * Tests ParticleCS Bloxchain GuardController ALLOWED vs REJECTED execution live on Sepolia.
+ * Selects the highest risk-adjusted healthy discovered pool (or specified healthy poolId)
+ * and stakes real testnet funds on-chain on Sepolia, then registers it for continuous monitoring.
+ */
+app.post("/api/stake/auto", async (req, res) => {
+  try {
+    if (!staker.isConfigured()) {
+      res.status(400).json({
+        error: "SEPOLIA_PRIVATE_KEY is required in agent/.env to stake real funds on-chain.",
+      });
+      return;
+    }
+
+    const state = await monitor.scanNow("Pre-stake live pool discovery & risk check");
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+
+    let targetPool = state.bestStakeablePool.snapshot;
+    let selectionRationale = state.bestStakeablePool.rationale;
+
+    if (requestedPoolId) {
+      const found = state.discovery.pools.find((p) => p.poolId === requestedPoolId);
+      if (!found) {
+        res.status(404).json({ error: `Discovered pool '${requestedPoolId}' not found.` });
+        return;
+      }
+      const ev = state.evaluations.find((e) => e.poolId === found.poolId);
+      if (ev?.shouldEmergencyWithdraw) {
+        res.status(400).json({
+          error: `Safety guardrail blocked staking into ${found.poolName}: ${ev.reason}`,
+          evaluation: ev,
+        });
+        return;
+      }
+      targetPool = found;
+      selectionRationale = `User/Agent selected ${found.poolName} (passed anomaly guardrails: ${ev?.reason ?? "SAFE"})`;
+    }
+
+    if (!targetPool) {
+      res.status(400).json({
+        error: "No healthy stakeable pool currently satisfies all anomaly & liquidity guardrails.",
+      });
+      return;
+    }
+
+    const defaultAmount = targetPool.symbol === "WETH" ? 0.005 : targetPool.symbol === "WBTC" ? 0.05 : 250;
+    const requestedAmt = Number(req.body?.amount);
+    const amount = Number.isFinite(requestedAmt) && requestedAmt > 0 ? requestedAmt : defaultAmount;
+
+    const stakeResult = await staker.stakeInPoolOnChain(targetPool, amount);
+    const audit = await hedera.logAuditEvent("ONCHAIN_OPTIMAL_POOL_STAKE", {
+      poolId: targetPool.poolId,
+      poolName: targetPool.poolName,
+      protocol: targetPool.protocol,
+      apyBps: targetPool.apyBps,
+      utilizationBps: targetPool.utilizationBps,
+      amountStaked: stakeResult.amountStaked,
+      supplyTxHash: stakeResult.supplyTxHash,
+      rationale: selectionRationale,
+    });
+
+    monitor.pushEvent({
+      type: "STAKE",
+      poolId: targetPool.poolId,
+      poolName: targetPool.poolName,
+      message: `${stakeResult.detail} (${selectionRationale})`,
+      txHash: stakeResult.supplyTxHash,
+      etherscanUrl: stakeResult.etherscanUrl,
+      hcsSequenceNumber: audit.txId,
+      hcsHashscanUrl: audit.hashscanUrl,
+    });
+
+    const refreshedState = await monitor.scanNow("Post-stake live balance & monitor confirmation");
+
+    res.json({
+      stakeResult,
+      selectionRationale,
+      audit,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "On-chain stake failed",
+    });
+  }
+});
+
+/**
+ * Executes a real on-chain withdraw() for a staked pool (or all staked pools).
+ */
+app.post("/api/stake/withdraw", async (req, res) => {
+  try {
+    if (!staker.isConfigured()) {
+      res.status(400).json({
+        error: "SEPOLIA_PRIVATE_KEY is required in agent/.env to withdraw on-chain.",
+      });
+      return;
+    }
+
+    const state = await monitor.scanNow("Pre-withdraw live staked position check");
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+
+    const targets = requestedPoolId
+      ? state.stakedPools.filter((s) => s.pool.poolId === requestedPoolId).map((s) => s.pool)
+      : state.stakedPools.map((s) => s.pool);
+
+    if (targets.length === 0) {
+      res.status(400).json({
+        error: requestedPoolId
+          ? `No live staked position found in ${requestedPoolId}.`
+          : "No active on-chain staked positions found to withdraw.",
+      });
+      return;
+    }
+
+    const results = [];
+    for (const pool of targets) {
+      const wRes = await staker.withdrawFromPoolOnChain(pool, "Emergency / User Exit");
+      const audit = wRes.withdrew
+        ? await hedera.logAuditEvent("ONCHAIN_POOL_WITHDRAW", {
+            poolId: pool.poolId,
+            poolName: pool.poolName,
+            amountWithdrawn: wRes.amountWithdrawn,
+            withdrawTxHash: wRes.withdrawTxHash,
+          })
+        : null;
+
+      if (wRes.withdrew) {
+        monitor.pushEvent({
+          type: "WITHDRAW",
+          poolId: pool.poolId,
+          poolName: pool.poolName,
+          message: wRes.detail,
+          txHash: wRes.withdrawTxHash,
+          etherscanUrl: wRes.etherscanUrl,
+          hcsSequenceNumber: audit?.txId,
+          hcsHashscanUrl: audit?.hashscanUrl,
+        });
+      }
+      results.push({ ...wRes, audit });
+    }
+
+    const refreshedState = await monitor.scanNow("Post-withdraw live balance verification");
+    res.json({
+      withdrawals: results,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "On-chain withdraw failed",
+    });
+  }
+});
+
+/**
+ * Executes ParticleCS Bloxchain GuardController ALLOWED vs REJECTED proof live on Sepolia.
  */
 app.post("/api/bloxchain/test", async (req, res) => {
   try {
@@ -219,9 +270,7 @@ app.post("/api/bloxchain/test", async (req, res) => {
 });
 
 /**
- * x402-protected Risk Assessment & Strategy Execution endpoint.
- * Returns HTTP 402 Payment Required (v2) when PAYMENT-SIGNATURE / X-PAYMENT is missing.
- * When present and HEDERA_PRIVATE_KEY is configured, verifies & settles via @x402/hedera.
+ * x402-protected Live Risk & Optimal Pool Assessment endpoint on Hedera Testnet.
  */
 app.post("/api/x402/protect", async (req, res) => {
   const paymentHeader = req.header("PAYMENT-SIGNATURE") || req.header("X-PAYMENT");
@@ -243,8 +292,8 @@ app.post("/api/x402/protect", async (req, res) => {
       settlementMode = "ONCHAIN_X402";
     } catch (err) {
       res.status(402).json({
-        error: err instanceof Error ? err.message : "x402 verification failed",
         ...x402Engine.getPaymentRequiredResponse(resourceUrl, "1000000"),
+        error: err instanceof Error ? err.message : "x402 verification failed",
       });
       return;
     }
@@ -253,27 +302,22 @@ app.post("/api/x402/protect", async (req, res) => {
   const rev = hedera.recordEconomicEvent({
     kind: "REVENUE_X402_FEE",
     amountHbar: 0.25,
-    description: `x402 protection fee settled (${settlementMode})`,
+    description: `x402 live risk assessment fee settled (${settlementMode})`,
     txId,
   });
   const cost = hedera.recordEconomicEvent({
     kind: "COST_X402_ORACLE",
     amountHbar: 0.02,
-    description: "x402 risk-oracle telemetry & inference cost",
+    description: "Multi-protocol on-chain discovery & anomaly scan compute cost",
   });
 
-  const snapshots = await refreshPoolsFromSepolia();
-  const evaluations = snapshots.map((s) => detector.evaluate(s));
-  const recommendations = detector.recommendAllocations(
-    snapshots,
-    evaluations,
-    managedCapitalUsdc
-  );
-
-  const audit = await hedera.logAuditEvent("PROTECTION_SCAN_COMPLETED", {
-    managedCapitalUsdc,
+  const scanState = await monitor.scanNow("x402-paid multi-protocol live assessment");
+  const audit = await hedera.logAuditEvent("X402_LIVE_POOL_ASSESSMENT", {
     settlementMode,
     txId,
+    discoveredPools: scanState.discovery.pools.length,
+    bestPoolId: scanState.bestPool.snapshot?.poolId,
+    stakedCount: scanState.stakedPools.length,
   });
 
   res.json({
@@ -284,15 +328,12 @@ app.post("/api/x402/protect", async (req, res) => {
     revenueEntry: rev,
     costEntry: cost,
     audit,
-    evaluations,
-    recommendations,
+    bestPool: scanState.bestPool,
+    stakedPools: scanState.stakedPools,
+    evaluations: scanState.evaluations,
   });
 });
 
-/**
- * Convenience endpoint demonstrating autonomous agent-to-agent x402 payment:
- * hits /api/x402/protect -> handles 402 -> signs via ExactHederaScheme -> settles on Hedera Testnet.
- */
 app.post("/api/x402/auto-pay", async (req, res) => {
   if (!x402Engine.isConfigured()) {
     res.status(400).json({
@@ -328,71 +369,6 @@ app.post("/api/x402/auto-pay", async (req, res) => {
   }
 });
 
-/**
- * Triggers a >=50% liquidity drain on Pool B (on-chain when SEPOLIA_PRIVATE_KEY is set,
- * or in-memory mirror otherwise), detects the anomaly, executes emergencyWithdraw(), and logs HCS.
- */
-app.post("/api/simulate/drain", async (req, res) => {
-  try {
-    const poolId = String(req.body?.poolId || "sepolia-pool-b");
-    const drainPct = Math.min(95, Math.max(10, Number(req.body?.drainPct || 60)));
-
-    // Record current healthy baseline in sliding window before draining
-    const preSnapshots = await refreshPoolsFromSepolia();
-    preSnapshots.forEach((s) => detector.evaluate(s));
-
-    let onChainResult = null;
-    if (bloxchain.isConfigured() && poolId === "sepolia-pool-b") {
-      onChainResult = await bloxchain.drainPoolBAndRescueOnChain(drainPct * 100);
-      await refreshPoolsFromSepolia();
-    } else {
-      lastSnapshots = lastSnapshots.map((s) => {
-        if (s.poolId !== poolId) return { ...s, timestampMs: Date.now() };
-        const nextAvail = Number((s.availableLiquidity * (1 - drainPct / 100)).toFixed(2));
-        return {
-          ...s,
-          timestampMs: Date.now(),
-          availableLiquidity: nextAvail,
-          totalAssets: nextAvail,
-          utilizationBps: Math.min(9900, s.utilizationBps + 3500),
-        };
-      });
-    }
-
-    const evaluations = lastSnapshots.map((s) => detector.evaluate(s));
-    const criticalPools = evaluations.filter((e) => e.shouldEmergencyWithdraw);
-    const recommendations = detector.recommendAllocations(
-      lastSnapshots,
-      evaluations,
-      managedCapitalUsdc
-    );
-
-    let audit = null;
-    if (criticalPools.length > 0) {
-      audit = await hedera.logAuditEvent("EMERGENCY_WITHDRAW_TRIGGERED", {
-        onChainResult,
-        triggeredPools: criticalPools.map((c) => ({
-          poolId: c.poolId,
-          tvlDropPct: c.tvlDropPct,
-          reason: c.reason,
-        })),
-      });
-    }
-
-    res.json({
-      simulatedDrainPct: drainPct,
-      targetPoolId: poolId,
-      onChainResult,
-      criticalPools,
-      evaluations,
-      recommendations,
-      audit,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : "Drain simulation failed" });
-  }
-});
-
 app.get("/api/hedera/pnl", async (_req, res) => {
   const summary = await hedera.getProfitabilitySummary();
   res.json(summary);
@@ -400,4 +376,5 @@ app.get("/api/hedera/pnl", async (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(`SentinelYield agent running on http://localhost:${PORT}`);
+  monitor.start(25_000);
 });

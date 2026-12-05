@@ -7,7 +7,8 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:sepolia": "hardhat run scripts/deploy-pools.ts --network sepolia",
-    "setup:bloxchain": "tsx scripts/setup-bloxchain.mts"
+    "setup:bloxchain": "tsx scripts/setup-bloxchain.mts",
+    "setup:ensv2": "tsx scripts/setup-ensv2.mts"
   },
   "dependencies": {
     "@bloxchain/contracts": "latest",

@@ -1,0 +1,219 @@
+import { AnomalyEvaluation, PoolAnomalyDetector, PoolSnapshot } from "./anomalyDetector.js";
+import { HederaAgentService } from "./hederaService.js";
+import { DiscoveryResult, discoverAllOnChainPools } from "./poolDiscovery.js";
+import { RealPoolStaker, WithdrawExecutionResult } from "./realStaker.js";
+
+export interface MonitorEvent {
+  id: string;
+  timestampMs: number;
+  type: "SCAN" | "STAKE" | "WITHDRAW" | "ANOMALY_ALERT" | "AUTO_EMERGENCY_EXIT";
+  poolId?: string;
+  poolName?: string;
+  message: string;
+  txHash?: string;
+  etherscanUrl?: string;
+  hcsSequenceNumber?: string;
+  hcsHashscanUrl?: string;
+}
+
+export interface StakedPoolMonitorStatus {
+  pool: PoolSnapshot;
+  evaluation: AnomalyEvaluation;
+  stakedAmount: number;
+  monitoredSinceMs: number;
+  status: "MONITORING_HEALTHY" | "WARNING_OUTFLOW" | "CRITICAL_EXIT_TRIGGERED";
+}
+
+export class PoolMonitorService {
+  private detector: PoolAnomalyDetector;
+  private staker: RealPoolStaker;
+  private hedera: HederaAgentService;
+  private latestDiscovery: DiscoveryResult | null = null;
+  private latestEvaluations: AnomalyEvaluation[] = [];
+  private scanCount = 0;
+  private lastScanAtMs: number | null = null;
+  private isScanning = false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private monitoredSinceMap = new Map<string, number>();
+  private events: MonitorEvent[] = [];
+
+  constructor(
+    detector: PoolAnomalyDetector,
+    staker: RealPoolStaker,
+    hedera: HederaAgentService
+  ) {
+    this.detector = detector;
+    this.staker = staker;
+    this.hedera = hedera;
+  }
+
+  public start(intervalMs = 25_000): void {
+    if (this.timer) return;
+    void this.scanNow("Initial on-chain pool discovery & monitor startup");
+    this.timer = setInterval(() => {
+      void this.scanNow("Scheduled real-time monitor tick");
+    }, intervalMs);
+  }
+
+  public stop(): void {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  public pushEvent(event: Omit<MonitorEvent, "id" | "timestampMs">): MonitorEvent {
+    const full: MonitorEvent = {
+      id: `mon-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      timestampMs: Date.now(),
+      ...event,
+    };
+    this.events.unshift(full);
+    if (this.events.length > 30) {
+      this.events = this.events.slice(0, 30);
+    }
+    return full;
+  }
+
+  /**
+   * Executes one full real-time on-chain discovery + anomaly check across all protocols,
+   * and auto-exits any staked position if an anomaly is triggered on that pool.
+   */
+  public async scanNow(triggerReason = "Manual scan"): Promise<{
+    discovery: DiscoveryResult;
+    evaluations: AnomalyEvaluation[];
+    bestPool: ReturnType<PoolAnomalyDetector["selectBestPool"]>;
+    bestStakeablePool: ReturnType<PoolAnomalyDetector["selectBestPool"]>;
+    stakedPools: StakedPoolMonitorStatus[];
+    autoExits: WithdrawExecutionResult[];
+  }> {
+    if (this.isScanning && this.latestDiscovery) {
+      return this.getSnapshotState();
+    }
+
+    this.isScanning = true;
+    try {
+      const discovery = await discoverAllOnChainPools();
+      const evaluations = discovery.pools.map((p) => this.detector.evaluate(p));
+
+      this.latestDiscovery = discovery;
+      this.latestEvaluations = evaluations;
+      this.scanCount += 1;
+      this.lastScanAtMs = Date.now();
+
+      const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+      const stakedPools = discovery.pools.filter((p) => (p.userStaked ?? 0) > 0);
+      const autoExits: WithdrawExecutionResult[] = [];
+
+      for (const stakedPool of stakedPools) {
+        if (!this.monitoredSinceMap.has(stakedPool.poolId)) {
+          this.monitoredSinceMap.set(stakedPool.poolId, Date.now());
+        }
+        const ev = evalMap.get(stakedPool.poolId);
+        if (ev && ev.shouldEmergencyWithdraw) {
+          this.pushEvent({
+            type: "ANOMALY_ALERT",
+            poolId: stakedPool.poolId,
+            poolName: stakedPool.poolName,
+            message: `Staked pool ${stakedPool.poolName} triggered anomaly guard: ${ev.reason}`,
+          });
+
+          if (this.staker.isConfigured()) {
+            const exitRes = await this.staker.withdrawFromPoolOnChain(
+              stakedPool,
+              `Auto emergency exit (${ev.reason})`
+            );
+            autoExits.push(exitRes);
+            if (exitRes.withdrew) {
+              const audit = await this.hedera.logAuditEvent("AUTO_EMERGENCY_WITHDRAW", {
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                reason: ev.reason,
+                amountWithdrawn: exitRes.amountWithdrawn,
+                withdrawTxHash: exitRes.withdrawTxHash,
+              });
+              this.pushEvent({
+                type: "AUTO_EMERGENCY_EXIT",
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                message: exitRes.detail,
+                txHash: exitRes.withdrawTxHash,
+                etherscanUrl: exitRes.etherscanUrl,
+                hcsSequenceNumber: audit.txId,
+                hcsHashscanUrl: audit.hashscanUrl,
+              });
+            }
+          }
+        }
+      }
+
+      const criticalCount = evaluations.filter((e) => e.shouldEmergencyWithdraw).length;
+      if (this.scanCount === 1 || triggerReason !== "Scheduled real-time monitor tick") {
+        this.pushEvent({
+          type: "SCAN",
+          message: `${triggerReason}: checked ${discovery.pools.length} live pools across ${discovery.protocols.filter((p) => p.live).length} protocols (${stakedPools.length} actively staked, ${criticalCount} anomaly-flagged).`,
+        });
+      }
+
+      return this.getSnapshotState(autoExits);
+    } finally {
+      this.isScanning = false;
+    }
+  }
+
+  public getSnapshotState(autoExits: WithdrawExecutionResult[] = []) {
+    const discovery: DiscoveryResult = this.latestDiscovery ?? {
+      discoveredAtMs: Date.now(),
+      agentSepoliaAddress: null,
+      agentSepoliaEthBalance: null,
+      agentHederaAccountId: process.env.HEDERA_ACCOUNT_ID || "0.0.11073932",
+      agentHederaHbarBalance: null,
+      aavePoolAddress: null,
+      protocols: [],
+      pools: [],
+    };
+    const evaluations = this.latestEvaluations;
+    const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+
+    const bestPool = this.detector.selectBestPool(discovery.pools, evaluations, {
+      requireStakeable: false,
+    });
+    const bestStakeablePool = this.detector.selectBestPool(discovery.pools, evaluations, {
+      requireStakeable: true,
+    });
+
+    const stakedPools: StakedPoolMonitorStatus[] = discovery.pools
+      .filter((p) => (p.userStaked ?? 0) > 0)
+      .map((pool) => {
+        const evaluation = evalMap.get(pool.poolId) ?? this.detector.evaluate(pool);
+        const status: StakedPoolMonitorStatus["status"] = evaluation.shouldEmergencyWithdraw
+          ? "CRITICAL_EXIT_TRIGGERED"
+          : evaluation.severity === "WARNING"
+            ? "WARNING_OUTFLOW"
+            : "MONITORING_HEALTHY";
+        return {
+          pool,
+          evaluation,
+          stakedAmount: pool.userStaked ?? 0,
+          monitoredSinceMs: this.monitoredSinceMap.get(pool.poolId) ?? discovery.discoveredAtMs,
+          status,
+        };
+      });
+
+    return {
+      discovery,
+      evaluations,
+      bestPool,
+      bestStakeablePool,
+      stakedPools,
+      autoExits,
+      monitor: {
+        active: Boolean(this.timer),
+        scanCount: this.scanCount,
+        lastScanAtMs: this.lastScanAtMs,
+        stakedCount: stakedPools.length,
+        events: this.events,
+      },
+    };
+  }
+}

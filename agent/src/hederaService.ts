@@ -51,10 +51,12 @@ export class HederaAgentService {
 
   private getClient(): Client | null {
     if (!this.privateKeyStr) return null;
+    const trimmed = this.privateKeyStr.trim();
     const client = Client.forTestnet();
-    const key = this.privateKeyStr.startsWith("0x")
-      ? PrivateKey.fromStringECDSA(this.privateKeyStr)
-      : PrivateKey.fromStringDer(this.privateKeyStr);
+    const key =
+      trimmed.startsWith("0x") || (!trimmed.startsWith("30") && trimmed.length === 64)
+        ? PrivateKey.fromStringECDSA(trimmed)
+        : PrivateKey.fromStringDer(trimmed);
     client.setOperator(AccountId.fromString(this.accountIdStr), key);
     client.setDefaultMaxTransactionFee(new Hbar(2));
     return client;

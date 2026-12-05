@@ -12,10 +12,8 @@ import {
   createPublicClient,
   createWalletClient,
   encodeAbiParameters,
-  formatUnits,
   http,
   keccak256,
-  parseAbi,
   parseUnits,
   toBytes,
   toFunctionSelector,
@@ -23,19 +21,9 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 
-const POOL_ABI = parseAbi([
-  "function deposit(uint256 assets) returns (uint256)",
-  "function withdraw(uint256 assets) returns (uint256)",
-  "function emergencyWithdraw() returns (uint256)",
-  "function simulateExploitDrain(uint256 drainBps, address sink)",
-  "function previewRedeem(address account) view returns (uint256)",
-  "function sharesOf(address account) view returns (uint256)",
-]);
-
-const ERC20_ABI = parseAbi([
-  "function balanceOf(address account) view returns (uint256)",
-  "function faucet(address to, uint256 amount)",
-]);
+// Sepolia Bloxchain GuardController whitelist proof asset/spender deployed during Bloxchain setup
+const DEFAULT_GUARDRAIL_TOKEN = "0xc10055138Cd1C1B3eF917Cef9B62814e2Aff4798" as Address;
+const DEFAULT_GUARDRAIL_SPENDER = "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5" as Address;
 
 export interface GuardrailExecutionResult {
   mode: "ALLOWED" | "REJECTED";
@@ -46,23 +34,16 @@ export interface GuardrailExecutionResult {
   detail: string;
 }
 
-export interface OnChainDrainRescueResult {
-  onChain: boolean;
-  drainTxHash?: string;
-  rescueTxHash?: string;
-  drainEtherscanUrl?: string;
-  rescueEtherscanUrl?: string;
-  detail: string;
-}
-
+/**
+ * Executes ParticleCS Bloxchain GuardController proofs (ALLOWED vs REJECTED) on Sepolia.
+ */
 export class BloxchainPoolExecutor {
   private rpcUrl: string;
   private ownerKey: Hex | null;
   private broadcasterKey: Hex | null;
   private governedAddress: Address | null;
-  private mockUsdc: Address | null;
-  private poolA: Address | null;
-  private poolB: Address | null;
+  private guardrailToken: Address;
+  private guardrailSpender: Address;
 
   constructor() {
     this.rpcUrl =
@@ -83,25 +64,25 @@ export class BloxchainPoolExecutor {
     }
 
     this.governedAddress = (process.env.BLOXCHAIN_GOVERNED_ACCOUNT?.trim() as Address) || null;
-    this.mockUsdc = (process.env.MOCK_USDC_ADDRESS?.trim() as Address) || null;
-    this.poolA = (process.env.YIELD_POOL_A_ADDRESS?.trim() as Address) || null;
-    this.poolB = (process.env.YIELD_POOL_B_ADDRESS?.trim() as Address) || null;
+    this.guardrailToken =
+      (process.env.GUARDRAIL_TEST_TOKEN?.trim() as Address) || DEFAULT_GUARDRAIL_TOKEN;
+    this.guardrailSpender =
+      (process.env.GUARDRAIL_TEST_SPENDER?.trim() as Address) || DEFAULT_GUARDRAIL_SPENDER;
   }
 
   public isConfigured(): boolean {
-    return Boolean(
-      this.ownerKey &&
-        this.broadcasterKey &&
-        this.governedAddress &&
-        this.mockUsdc &&
-        this.poolA &&
-        this.poolB
-    );
+    return Boolean(this.ownerKey && this.broadcasterKey && this.governedAddress);
+  }
+
+  public getGovernedAccount(): Address | null {
+    return this.governedAddress;
   }
 
   private getClients() {
     if (!this.ownerKey || !this.broadcasterKey || !this.governedAddress) {
-      throw new Error("Bloxchain executor requires SEPOLIA_PRIVATE_KEY and BLOXCHAIN_GOVERNED_ACCOUNT");
+      throw new Error(
+        "Bloxchain executor requires SEPOLIA_PRIVATE_KEY and BLOXCHAIN_GOVERNED_ACCOUNT"
+      );
     }
     const ownerAccount = privateKeyToAccount(this.ownerKey);
     const broadcasterAccount = privateKeyToAccount(this.broadcasterKey);
@@ -126,54 +107,6 @@ export class BloxchainPoolExecutor {
       ownerWallet,
       broadcasterWallet,
     };
-  }
-
-  /**
-   * Reads live governed account position across Pool A, Pool B, and idle mUSDC on Sepolia.
-   */
-  public async readGovernedPositions(): Promise<{
-    governedAccount: string | null;
-    idleUsdc: number;
-    poolAUsdc: number;
-    poolBUsdc: number;
-  }> {
-    if (!this.governedAddress || !this.mockUsdc || !this.poolA || !this.poolB) {
-      return { governedAccount: this.governedAddress, idleUsdc: 0, poolAUsdc: 0, poolBUsdc: 0 };
-    }
-    const publicClient = createPublicClient({
-      chain: sepolia,
-      transport: http(this.rpcUrl, { timeout: 15_000 }),
-    });
-    try {
-      const [idle, posA, posB] = await Promise.all([
-        publicClient.readContract({
-          address: this.mockUsdc,
-          abi: ERC20_ABI,
-          functionName: "balanceOf",
-          args: [this.governedAddress],
-        }),
-        publicClient.readContract({
-          address: this.poolA,
-          abi: POOL_ABI,
-          functionName: "previewRedeem",
-          args: [this.governedAddress],
-        }),
-        publicClient.readContract({
-          address: this.poolB,
-          abi: POOL_ABI,
-          functionName: "previewRedeem",
-          args: [this.governedAddress],
-        }),
-      ]);
-      return {
-        governedAccount: this.governedAddress,
-        idleUsdc: Number(formatUnits(idle, 6)),
-        poolAUsdc: Number(formatUnits(posA, 6)),
-        poolBUsdc: Number(formatUnits(posB, 6)),
-      };
-    } catch {
-      return { governedAccount: this.governedAddress, idleUsdc: 0, poolAUsdc: 0, poolBUsdc: 0 };
-    }
   }
 
   private async executeGuardedMetaTx(params: {
@@ -230,29 +163,24 @@ export class BloxchainPoolExecutor {
   }
 
   /**
-   * Executes a real on-chain ALLOWED or REJECTED guardrail proof on Sepolia.
+   * Executes a real on-chain ALLOWED or REJECTED GuardController proof on Sepolia.
    */
-  public async testGuardrailOnChain(mode: "ALLOWED" | "REJECTED"): Promise<GuardrailExecutionResult> {
+  public async testGuardrailOnChain(
+    mode: "ALLOWED" | "REJECTED"
+  ): Promise<GuardrailExecutionResult> {
     if (!this.isConfigured()) {
-      return {
-        mode,
-        onChain: false,
-        title:
-          mode === "ALLOWED"
-            ? "Bloxchain Policy (Preview): ALLOWED approve() on whitelisted MockUSDC"
-            : "Bloxchain Policy (Preview): REJECTED unauthorized transfer() to 0x...dEaD",
-        detail:
-          "Set SEPOLIA_PRIVATE_KEY in agent/.env to broadcast live GuardController proof transactions (already verified on-chain via contracts/scripts/setup-bloxchain.mts).",
-      };
+      throw new Error(
+        "SEPOLIA_PRIVATE_KEY and BLOXCHAIN_GOVERNED_ACCOUNT must be configured in agent/.env."
+      );
     }
 
     if (mode === "ALLOWED") {
       const encodedArgs = encodeAbiParameters(
         [{ type: "address" }, { type: "uint256" }],
-        [this.poolA!, parseUnits("1000", 6)]
+        [this.guardrailSpender, parseUnits("1000", 6)]
       );
       const txHash = await this.executeGuardedMetaTx({
-        target: this.mockUsdc!,
+        target: this.guardrailToken,
         operationName: "USDC_APPROVE",
         functionSignature: "approve(address,uint256)",
         encodedArgs,
@@ -262,8 +190,8 @@ export class BloxchainPoolExecutor {
         onChain: true,
         txHash,
         etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
-        title: "On-Chain Bloxchain ALLOWED: USDC.approve(PoolA) settled on Sepolia",
-        detail: `GuardController & RuntimeRBAC verified whitelisted target and executed tx ${txHash}.`,
+        title: "On-Chain Bloxchain ALLOWED: approve() on whitelisted target settled on Sepolia",
+        detail: `GuardController & RuntimeRBAC verified whitelisted selector & executed tx ${txHash}.`,
       };
     }
 
@@ -274,7 +202,7 @@ export class BloxchainPoolExecutor {
     );
     try {
       const txHash = await this.executeGuardedMetaTx({
-        target: this.mockUsdc!,
+        target: this.guardrailToken,
         operationName: "ROGUE_TRANSFER",
         functionSignature: "transfer(address,uint256)",
         encodedArgs,
@@ -295,136 +223,5 @@ export class BloxchainPoolExecutor {
         detail: `${explained.errorName}: ${explained.message}`,
       };
     }
-  }
-
-  /**
-   * Seeds the governed account if needed, deposits into Pool A & Pool B on Sepolia.
-   */
-  public async allocateGovernedCapitalOnChain(amountAUsdc: number, amountBUsdc: number): Promise<{
-    faucetTxHash?: string;
-    depositATxHash?: string;
-    depositBTxHash?: string;
-  }> {
-    const { ownerAccount, publicClient, ownerWallet } = this.getClients();
-    const governed = this.governedAddress!;
-    const needed = parseUnits((amountAUsdc + amountBUsdc).toFixed(2), 6);
-
-    const bal = await publicClient.readContract({
-      address: this.mockUsdc!,
-      abi: ERC20_ABI,
-      functionName: "balanceOf",
-      args: [governed],
-    });
-
-    let faucetTxHash: Hex | undefined;
-    if (bal < needed) {
-      faucetTxHash = await ownerWallet.writeContract({
-        address: this.mockUsdc!,
-        abi: ERC20_ABI,
-        functionName: "faucet",
-        args: [governed, needed - bal],
-        account: ownerAccount,
-        chain: sepolia,
-      });
-      await publicClient.waitForTransactionReceipt({ hash: faucetTxHash });
-    }
-
-    let depositATxHash: Hex | undefined;
-    if (amountAUsdc > 0) {
-      const amtA = parseUnits(amountAUsdc.toFixed(2), 6);
-      await this.executeGuardedMetaTx({
-        target: this.mockUsdc!,
-        operationName: "USDC_APPROVE",
-        functionSignature: "approve(address,uint256)",
-        encodedArgs: encodeAbiParameters(
-          [{ type: "address" }, { type: "uint256" }],
-          [this.poolA!, amtA]
-        ),
-      });
-      depositATxHash = await this.executeGuardedMetaTx({
-        target: this.poolA!,
-        operationName: "POOL_DEPOSIT",
-        functionSignature: "deposit(uint256)",
-        encodedArgs: encodeAbiParameters([{ type: "uint256" }], [amtA]),
-      });
-    }
-
-    let depositBTxHash: Hex | undefined;
-    if (amountBUsdc > 0) {
-      const amtB = parseUnits(amountBUsdc.toFixed(2), 6);
-      await this.executeGuardedMetaTx({
-        target: this.mockUsdc!,
-        operationName: "USDC_APPROVE",
-        functionSignature: "approve(address,uint256)",
-        encodedArgs: encodeAbiParameters(
-          [{ type: "address" }, { type: "uint256" }],
-          [this.poolB!, amtB]
-        ),
-      });
-      depositBTxHash = await this.executeGuardedMetaTx({
-        target: this.poolB!,
-        operationName: "POOL_DEPOSIT",
-        functionSignature: "deposit(uint256)",
-        encodedArgs: encodeAbiParameters([{ type: "uint256" }], [amtB]),
-      });
-    }
-
-    return { faucetTxHash, depositATxHash, depositBTxHash };
-  }
-
-  /**
-   * Simulates an on-chain exploit drain on Pool B and triggers emergencyWithdraw()
-   * through the Bloxchain Governed Account if shares are held.
-   */
-  public async drainPoolBAndRescueOnChain(drainBps = 6000): Promise<OnChainDrainRescueResult> {
-    if (!this.isConfigured()) {
-      return {
-        onChain: false,
-        detail: "SEPOLIA_PRIVATE_KEY not set in agent/.env — updated in-memory detector state only.",
-      };
-    }
-
-    const { ownerAccount, publicClient, ownerWallet } = this.getClients();
-    const sink = "0x000000000000000000000000000000000000dEaD" as Address;
-
-    const drainTxHash = await ownerWallet.writeContract({
-      address: this.poolB!,
-      abi: POOL_ABI,
-      functionName: "simulateExploitDrain",
-      args: [BigInt(drainBps), sink],
-      account: ownerAccount,
-      chain: sepolia,
-    });
-    await publicClient.waitForTransactionReceipt({ hash: drainTxHash });
-
-    const shares = await publicClient.readContract({
-      address: this.poolB!,
-      abi: POOL_ABI,
-      functionName: "sharesOf",
-      args: [this.governedAddress!],
-    });
-
-    let rescueTxHash: Hex | undefined;
-    if (shares > 0n) {
-      rescueTxHash = await this.executeGuardedMetaTx({
-        target: this.poolB!,
-        operationName: "POOL_EMERGENCY_WITHDRAW",
-        functionSignature: "emergencyWithdraw()",
-        encodedArgs: "0x",
-      });
-    }
-
-    return {
-      onChain: true,
-      drainTxHash,
-      rescueTxHash,
-      drainEtherscanUrl: `https://sepolia.etherscan.io/tx/${drainTxHash}`,
-      rescueEtherscanUrl: rescueTxHash
-        ? `https://sepolia.etherscan.io/tx/${rescueTxHash}`
-        : undefined,
-      detail: rescueTxHash
-        ? `Pool B drained ${drainBps / 100}% on-chain; Bloxchain emergencyWithdraw() executed!`
-        : `Pool B drained ${drainBps / 100}% on-chain; governed account held 0 shares in Pool B so emergency exit was a no-op.`,
-    };
   }
 }

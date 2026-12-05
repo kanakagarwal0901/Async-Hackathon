@@ -17,9 +17,10 @@ import { ExactHederaScheme as ExactHederaFacilitatorScheme } from "@x402/hedera/
 
 function parseHederaKey(raw: string): PrivateKey {
   const trimmed = raw.trim();
-  return trimmed.startsWith("0x")
-    ? PrivateKey.fromStringECDSA(trimmed)
-    : PrivateKey.fromStringDer(trimmed);
+  if (trimmed.startsWith("0x") || (!trimmed.startsWith("30") && trimmed.length === 64)) {
+    return PrivateKey.fromStringECDSA(trimmed);
+  }
+  return PrivateKey.fromStringDer(trimmed);
 }
 
 /**
@@ -30,11 +31,17 @@ function parseHederaKey(raw: string): PrivateKey {
 export class HederaX402Engine {
   private accountId: string;
   private privateKeyStr: string;
+  private clientAccountId: string;
+  private clientPrivateKeyStr: string;
   private facilitator: x402Facilitator | null = null;
 
   constructor() {
     this.accountId = (process.env.HEDERA_ACCOUNT_ID || "0.0.11073932").trim();
     this.privateKeyStr = (process.env.HEDERA_PRIVATE_KEY || "").trim();
+    this.clientAccountId = (process.env.HEDERA_CLIENT_ACCOUNT_ID || this.accountId).trim();
+    this.clientPrivateKeyStr = (
+      process.env.HEDERA_CLIENT_PRIVATE_KEY || this.privateKeyStr
+    ).trim();
   }
 
   public isConfigured(): boolean {
@@ -99,14 +106,19 @@ export class HederaX402Engine {
     headers: Record<string, string>;
     payload: PaymentPayload;
   }> {
-    if (!this.privateKeyStr) {
-      throw new Error("Missing HEDERA_PRIVATE_KEY in agent/.env");
+    if (!this.clientPrivateKeyStr) {
+      throw new Error("Missing HEDERA_CLIENT_PRIVATE_KEY / HEDERA_PRIVATE_KEY in agent/.env");
     }
-    const key = parseHederaKey(this.privateKeyStr);
-    const clientSigner = createClientHederaSigner(this.accountId, key, {
+    const key = parseHederaKey(this.clientPrivateKeyStr);
+    const clientSigner = createClientHederaSigner(this.clientAccountId, key, {
       network: HEDERA_TESTNET_CAIP2,
     });
-    const client = new x402Client().register("hedera:*", new ExactHederaClientScheme(clientSigner));
+    const client = x402Client.fromConfig({
+      schemes: [{ network: "hedera:*", client: new ExactHederaClientScheme(clientSigner) }],
+      spendControls: {
+        allowedAssets: [{ network: HEDERA_TESTNET_CAIP2, asset: HBAR_ASSET_ID }],
+      },
+    });
     const httpClient = new x402HTTPClient(client);
     const payload = await httpClient.createPaymentPayload(paymentRequired);
     const headers = httpClient.encodePaymentSignatureHeader(payload);

@@ -1,13 +1,22 @@
 export interface PoolSnapshot {
   poolId: string;
   poolName: string;
+  protocol?: string;
+  symbol?: string;
   chain: string;
   address: string;
+  tokenAddress?: string;
+  aTokenAddress?: string;
+  decimals?: number;
+  isActive?: boolean;
+  isFrozen?: boolean;
+  stakeSupported?: boolean;
+  userStaked?: number;
   timestampMs: number;
-  availableLiquidity: number; // in human units (e.g., USDC)
+  availableLiquidity: number; // in human token units
   totalAssets: number;
-  utilizationBps: number; // 0 - 10000
-  apyBps: number; // e.g. 680 = 6.80%
+  utilizationBps: number; // 0 - 10000+
+  apyBps: number; // e.g. 225 = 2.25%
   oraclePriceUsd?: number;
 }
 
@@ -127,6 +136,12 @@ export class PoolAnomalyDetector {
       reasons.push(`Oracle deviation ${maxPriceSpreadPct.toFixed(1)}%`);
     }
 
+    if (snapshot.isFrozen === true || snapshot.isActive === false) {
+      severity = "CRITICAL";
+      shouldEmergencyWithdraw = true;
+      reasons.push(snapshot.isFrozen ? "Reserve frozen on-chain" : "Reserve inactive on-chain");
+    }
+
     // Risk-adjusted yield score (penalizes utilization > 80% and any recent TVL drop)
     const utilPenalty = snapshot.utilizationBps > 8000 ? (snapshot.utilizationBps - 8000) / 100 : 0;
     const dropPenalty = tvlDropPct * 0.5;
@@ -188,5 +203,53 @@ export class PoolAnomalyDetector {
             : `APY ${(snapshot.apyBps / 100).toFixed(2)}% | Risk-Adjusted Score ${score.toFixed(2)}`,
       };
     });
+  }
+
+  /**
+   * Selects the single highest risk-adjusted return healthy pool from all discovered pools.
+   */
+  public selectBestPool(
+    snapshots: PoolSnapshot[],
+    evaluations: AnomalyEvaluation[],
+    options: { requireStakeable?: boolean } = {}
+  ): {
+    snapshot: PoolSnapshot | null;
+    evaluation: AnomalyEvaluation | null;
+    rationale: string;
+  } {
+    const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+    const candidates = snapshots
+      .map((snapshot) => ({ snapshot, evaluation: evalMap.get(snapshot.poolId) }))
+      .filter((item): item is { snapshot: PoolSnapshot; evaluation: AnomalyEvaluation } => {
+        if (!item.evaluation || item.evaluation.shouldEmergencyWithdraw) return false;
+        if (item.snapshot.availableLiquidity <= 0) return false;
+        if (options.requireStakeable && !item.snapshot.stakeSupported) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        // Primary: highest risk-adjusted score; tie-breaker: highest raw APY, then liquidity
+        if (b.evaluation.riskAdjustedScore !== a.evaluation.riskAdjustedScore) {
+          return b.evaluation.riskAdjustedScore - a.evaluation.riskAdjustedScore;
+        }
+        if (b.snapshot.apyBps !== a.snapshot.apyBps) {
+          return b.snapshot.apyBps - a.snapshot.apyBps;
+        }
+        return b.snapshot.availableLiquidity - a.snapshot.availableLiquidity;
+      });
+
+    if (candidates.length === 0) {
+      return {
+        snapshot: null,
+        evaluation: null,
+        rationale: "No healthy liquid pool passes anomaly guardrails right now.",
+      };
+    }
+
+    const best = candidates[0];
+    return {
+      snapshot: best.snapshot,
+      evaluation: best.evaluation,
+      rationale: `Selected ${best.snapshot.poolName} (${(best.snapshot.apyBps / 100).toFixed(2)}% APY, ${(best.snapshot.utilizationBps / 100).toFixed(1)}% utilization, risk score ${best.evaluation.riskAdjustedScore.toFixed(2)})`,
+    };
   }
 }

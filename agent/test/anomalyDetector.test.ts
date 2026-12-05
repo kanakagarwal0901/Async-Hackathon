@@ -74,3 +74,57 @@ test("detects >= 50% TVL drop within 10 minutes and excludes drained pool from a
   assert.equal(recB?.targetWeightPct, 0);
   assert.equal(recB?.targetAmount, 0);
 });
+
+test("selectBestPool picks highest risk-adjusted healthy pool while blocking utilization spikes and frozen pools", () => {
+  const detector = new PoolAnomalyDetector();
+  const now = 1_700_000_000_000;
+  const snapshots = [
+    {
+      poolId: "compound-stressed",
+      poolName: "Compound V3 cUSDCv3",
+      protocol: "Compound V3",
+      chain: "sepolia",
+      address: "0x0000000000000000000000000000000000000001",
+      stakeSupported: true,
+      timestampMs: now,
+      availableLiquidity: 100_000,
+      totalAssets: 2_500_000,
+      utilizationBps: 10116, // > 95% CRITICAL
+      apyBps: 2994,
+    },
+    {
+      poolId: "aave-frozen",
+      poolName: "Aave V3 Frozen",
+      protocol: "Aave V3",
+      chain: "sepolia",
+      address: "0x0000000000000000000000000000000000000002",
+      stakeSupported: true,
+      isFrozen: true,
+      timestampMs: now,
+      availableLiquidity: 500_000,
+      totalAssets: 500_000,
+      utilizationBps: 2000,
+      apyBps: 1200,
+    },
+    {
+      poolId: "aave-eurs",
+      poolName: "Aave V3 EURS",
+      protocol: "Aave V3",
+      chain: "sepolia",
+      address: "0x0000000000000000000000000000000000000003",
+      stakeSupported: true,
+      isActive: true,
+      isFrozen: false,
+      timestampMs: now,
+      availableLiquidity: 8_800_000,
+      totalAssets: 33_000_000,
+      utilizationBps: 7400,
+      apyBps: 225,
+    },
+  ];
+  const evals = snapshots.map((s) => detector.evaluate(s));
+  const best = detector.selectBestPool(snapshots, evals, { requireStakeable: true });
+  assert.equal(best.snapshot?.poolId, "aave-eurs");
+  assert.equal(evals[0].shouldEmergencyWithdraw, true);
+  assert.equal(evals[1].shouldEmergencyWithdraw, true);
+});
