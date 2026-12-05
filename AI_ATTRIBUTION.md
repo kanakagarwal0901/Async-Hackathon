@@ -24,6 +24,8 @@ Per **ETHGlobal Agentic Markets** rules on **Use of AI Tools**:
 | `agent/src/ensService.ts` | Sepolia ENSv2 live resolver | Human-directed, AI-scaffolded | Queries `UniversalResolverV2` (`0xeEeE...EeEe`) |
 | `agent/src/hederaService.ts` | Hedera Testnet HCS & x402 P&L ledger | Human-directed, AI-scaffolded | Uses `@hiero-ledger/sdk` & Mirror Node |
 | `agent/src/bonzoService.ts` | Live Bonzo Finance Testnet market reader | Human-directed, AI-scaffolded | Queries `0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024` |
-| `agent/src/server.ts` | Express API + HTTP 402 endpoint | Human-directed, AI-scaffolded | Exposes `/api/x402/protect`, `/api/simulate/drain` |
+| `agent/src/bloxchainExecutor.ts` | Live Sepolia Bloxchain pool & guardrail executor | Human-directed, AI-scaffolded | Uses `@bloxchain/sdk` `GuardController` + `MetaTransactionSigner` |
+| `agent/src/x402Hedera.ts` | Live Hedera x402 server/facilitator/client engine | Human-directed, AI-scaffolded | Uses `@x402/core` + `@x402/hedera` `ExactHederaScheme` |
+| `agent/src/server.ts` | Express API + HTTP 402 endpoint | Human-directed, AI-scaffolded | Exposes `/api/x402/*`, `/api/bloxchain/*`, `/api/simulate/drain` |
 | `agent/test/anomalyDetector.test.ts` | Node unit tests for anomaly detector | Human-directed, AI-drafted | Verified via `npm test` |
 | `web/src/app/**` | Next.js live dashboard & API routes | Human-directed, AI-scaffolded | Live Sepolia ENSv2, Hedera & Bonzo Testnet reads |
