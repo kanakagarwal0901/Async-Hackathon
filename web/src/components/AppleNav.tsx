@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, Menu, RefreshCw, Wallet, X } from "lucide-react";
+import { ArrowUpRight, Menu, Moon, RefreshCw, Sun, Wallet, X } from "lucide-react";
 import type { WorkspaceTab } from "@/types/sentinel";
 
 interface AppleNavProps {
@@ -17,6 +17,8 @@ interface AppleNavProps {
   loadingPools: boolean;
   onRefreshRates: () => void;
   busy: boolean;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
@@ -38,20 +40,22 @@ export function AppleNav({
   loadingPools,
   onRefreshRates,
   busy,
+  theme,
+  onToggleTheme,
 }: AppleNavProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-30 bg-[#ffffff] border-b border-[#e5e5ea]">
+    <header className="sticky top-0 z-30 mono-glass-header">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-        {/* Brand Mark + Plain Status */}
+        {/* Monochrome Brand Mark + Live Watchdog Pill */}
         <button
           type="button"
           onClick={() => {
             onSelectTab("overview");
             setMobileOpen(false);
           }}
-          className="flex items-center gap-2.5 text-left shrink-0"
+          className="group flex items-center gap-2.5 text-left shrink-0"
         >
           <svg
             width="26"
@@ -59,39 +63,40 @@ export function AppleNav({
             viewBox="0 0 28 28"
             fill="none"
             aria-hidden="true"
-            className="shrink-0"
+            className="shrink-0 icon-lift"
           >
             <path
               d="M14 2.5L23.5 6.4V13.4C23.5 19.3 19.4 24.3 14 25.9C8.6 24.3 4.5 19.3 4.5 13.4V6.4L14 2.5Z"
-              fill="#1d1d1f"
+              fill="var(--btn-primary-bg)"
             />
             <path
               d="M8.5 14.2H11.2L13 10.2L15.1 17.6L16.9 14.2H19.5"
-              stroke="#2997ff"
-              strokeWidth="1.9"
+              stroke="var(--btn-primary-text)"
+              strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
           </svg>
-          <span className="text-[16px] font-semibold tracking-tight text-[#1d1d1f]">
+          <span className="text-[16px] font-semibold tracking-tight text-[var(--text)]">
             SentinelYield
           </span>
-          <span
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
-              agentOnline ? "bg-[#eaf7ef] text-[#1e7e48]" : "bg-[#f5f5f7] text-[#5c5c62]"
-            }`}
-          >
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-medium bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[var(--muted)]">
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                agentOnline ? "bg-[#1e7e48]" : "bg-[#6e6e73]"
+                agentOnline
+                  ? "bg-[var(--text)] pulse-dot-mono"
+                  : "bg-[var(--faint)]"
               }`}
             />
             {agentOnline ? "24/7 Guard On" : "Live Rates"}
           </span>
         </button>
 
-        {/* Center Navigation (Desktop) */}
-        <nav aria-label="Main sections" className="hidden md:flex items-center gap-1">
+        {/* Center Navigation Pill Switcher (Desktop) */}
+        <nav
+          aria-label="Main sections"
+          className="hidden lg:flex items-center gap-1 p-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)]"
+        >
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -100,10 +105,10 @@ export function AppleNav({
                 type="button"
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelectTab(item.id)}
-                className={`px-4 py-1.5 rounded-full text-[13px] transition-colors ${
+                className={`px-4 py-1 rounded-full text-[13px] whitespace-nowrap transition-colors duration-200 ${
                   active
-                    ? "bg-[#1d1d1f] text-[#ffffff] font-medium"
-                    : "text-[#5c5c62] hover:text-[#1d1d1f] hover:bg-[#f5f5f7]"
+                    ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                    : "text-[var(--muted)] hover:text-[var(--text)]"
                 }`}
               >
                 {item.label}
@@ -112,18 +117,18 @@ export function AppleNav({
           })}
         </nav>
 
-        {/* Right Wallet & Refresh */}
+        {/* Right Wallet, Theme Switch, and Refresh */}
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           {sepoliaAccount && (
             <a
               href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
               target="_blank"
               rel="noreferrer"
-              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[12px] text-[#1d1d1f] tabular-nums transition-colors"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full mono-btn-secondary text-[12px] tabular-nums whitespace-nowrap"
               title="View Ethereum Sepolia wallet"
             >
               <span>ETH: {sepoliaBalance ?? "..."}</span>
-              <ArrowUpRight className="w-3 h-3 text-[#6e6e73]" />
+              <ArrowUpRight className="w-3 h-3 text-[var(--faint)]" />
             </a>
           )}
           {hederaAccount && (
@@ -131,24 +136,22 @@ export function AppleNav({
               href={`https://hashscan.io/testnet/account/${hederaAccount}`}
               target="_blank"
               rel="noreferrer"
-              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[12px] text-[#1d1d1f] tabular-nums transition-colors"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full mono-btn-secondary text-[12px] tabular-nums whitespace-nowrap"
               title="View Hedera wallet"
             >
               <span>HBAR: {hederaBalance ?? "..."}</span>
-              <ArrowUpRight className="w-3 h-3 text-[#6e6e73]" />
+              <ArrowUpRight className="w-3 h-3 text-[var(--faint)]" />
             </a>
           )}
 
           <button
             type="button"
             onClick={onConnectWallet}
-            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-medium transition-colors ${
-              connectedWallet
-                ? "bg-[#eaf7ef] text-[#1e7e48] border border-[#b7e4c7]"
-                : "bg-[#f5f5f7] text-[#1d1d1f] border border-[#d2d2d7] hover:bg-[#e8e8ed]"
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap ${
+              connectedWallet ? "mono-btn-primary" : "mono-btn-secondary"
             }`}
           >
-            <Wallet className="w-3.5 h-3.5" />
+            <Wallet className="w-3.5 h-3.5 shrink-0" />
             {connectedWallet
               ? `${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}`
               : "Connect Wallet"}
@@ -158,19 +161,57 @@ export function AppleNav({
             type="button"
             onClick={onRefreshRates}
             disabled={loadingPools || busy}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0071e3] text-[#ffffff] text-[13px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full mono-btn-primary text-[13px] font-medium whitespace-nowrap disabled:opacity-45"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingPools ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loadingPools ? "animate-spin" : ""}`} />
             Refresh
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full mono-btn-secondary shrink-0"
+          >
+            {theme === "dark" ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Moon className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            aria-label={mobileOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((prev) => !prev)}
+            className="lg:hidden p-2 rounded-xl text-[var(--text)] hover:bg-[var(--surface-muted)] transition-colors"
+          >
+            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
 
-        {/* Mobile Controls */}
-        <div className="flex md:hidden items-center gap-2">
+        {/* Mobile Controls (<640px) */}
+        <div className="flex sm:hidden items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full mono-btn-secondary shrink-0"
+          >
+            {theme === "dark" ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Moon className="w-4 h-4" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onConnectWallet}
-            className="sm:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-[#f5f5f7] border border-[#d2d2d7] text-[#1d1d1f] text-[12px] font-medium"
+            className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[12px] font-medium whitespace-nowrap ${
+              connectedWallet ? "mono-btn-primary" : "mono-btn-secondary"
+            }`}
           >
             <Wallet className="w-3.5 h-3.5" />
             {connectedWallet ? `${connectedWallet.slice(0, 4)}..` : "Wallet"}
@@ -180,16 +221,16 @@ export function AppleNav({
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="p-2 rounded-lg text-[#1d1d1f] hover:bg-[#f5f5f7]"
+            className="p-2 rounded-xl text-[var(--text)] hover:bg-[var(--surface-muted)] transition-colors"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
       </div>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Tablet & Mobile Navigation Drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-[#e5e5ea] bg-[#ffffff] px-4 py-4 space-y-3">
+        <div className="lg:hidden border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-4 space-y-3 anim-rise">
           <nav aria-label="Mobile sections" className="grid grid-cols-3 gap-2">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -202,10 +243,10 @@ export function AppleNav({
                     onSelectTab(item.id);
                     setMobileOpen(false);
                   }}
-                  className={`h-10 px-2 rounded-lg text-[13px] text-center transition-colors ${
+                  className={`h-10 px-2 rounded-xl text-[13px] text-center transition-colors ${
                     active
-                      ? "bg-[#1d1d1f] text-[#ffffff] font-medium"
-                      : "bg-[#f5f5f7] text-[#1d1d1f]"
+                      ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                      : "bg-[var(--surface-muted)] text-[var(--text)]"
                   }`}
                 >
                   {item.label}
@@ -214,14 +255,14 @@ export function AppleNav({
             })}
           </nav>
 
-          <div className="pt-2 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5c5c62] tabular-nums">
+          <div className="pt-2 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)] tabular-nums">
             <button
               type="button"
               onClick={() => {
                 onRefreshRates();
                 setMobileOpen(false);
               }}
-              className="text-[#0066cc] font-medium"
+              className="text-[var(--text)] font-medium underline underline-offset-4"
             >
               Refresh Live Rates
             </button>
@@ -230,7 +271,7 @@ export function AppleNav({
                 href={`https://hashscan.io/testnet/account/${hederaAccount}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[#1d1d1f]"
+                className="inline-flex items-center gap-1 text-[var(--text)]"
               >
                 Hedera: {hederaBalance ?? "..."} HBAR <ArrowUpRight className="w-3 h-3" />
               </a>

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ShieldAlert } from "lucide-react";
 import { GUARD_LABELS, type LivePool } from "@/types/sentinel";
 
 interface TopVaultsPreviewProps {
@@ -51,7 +51,7 @@ export function TvlVelocityChart({
 
   if (loading && featured.length === 0) {
     return (
-      <div className="py-5 text-center text-[14px] text-[#5c5c62]">
+      <div className="py-5 text-center text-[14px] text-[var(--muted)]">
         Checking live savings vaults across networks...
       </div>
     );
@@ -59,16 +59,16 @@ export function TvlVelocityChart({
 
   if (featured.length === 0) {
     return (
-      <div className="py-5 text-center text-[14px] text-[#5c5c62]">
-        No vaults loaded yet. Click Refresh Rates at the top right.
+      <div className="py-5 text-center text-[14px] text-[var(--muted)]">
+        No vaults loaded yet. Click Refresh at the top right.
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <div className="divide-y divide-[#efeff4]">
-        {featured.map((pool) => {
+      <div className="divide-y divide-[var(--rule)]">
+        {featured.map((pool, idx) => {
           const apyPct = pool.apyBps / 100;
           const fullnessPct = Math.min(100, pool.utilizationBps / 100);
           const isRisky = pool.severity === "CRITICAL" || Boolean(pool.blacklisted);
@@ -91,71 +91,75 @@ export function TvlVelocityChart({
           return (
             <div
               key={pool.poolId}
-              className="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              style={{ animationDelay: `${idx * 55}ms` }}
+              className="py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-4 anim-rise"
             >
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[15px] font-semibold text-[#1d1d1f]">
+                  <span className="text-[15px] font-semibold text-[var(--text)]">
                     {pool.symbol} Vault
                   </span>
-                  <span className="text-[13px] text-[#5c5c62]">via {pool.protocol}</span>
+                  <span className="text-[13px] text-[var(--muted)]">via {pool.protocol}</span>
                   {pool.userStaked > 0 && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#1d1d1f] text-[#ffffff] text-[12px] font-medium">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[12px] font-medium">
                       Your Money Inside
                     </span>
                   )}
                   {isRisky ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[12px] font-medium">
                       <ShieldAlert className="w-3 h-3" />
                       {riskBadgeText}
                     </span>
                   ) : isWarning ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fffbeb] text-[#92400e] text-[12px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-dashed border-[var(--border-highlight)] text-[var(--text)] text-[12px] font-medium">
                       <AlertTriangle className="w-3 h-3" />
                       {warnBadgeText}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[var(--text)] text-[12px] font-medium">
                       <CheckCircle2 className="w-3 h-3" />
                       Safe
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 text-[13px] text-[#5c5c62] tabular-nums">
+                <div className="flex flex-wrap items-center gap-4 text-[13px] text-[var(--muted)] tabular-nums">
                   <span>
-                    Cash available: <strong className="text-[#1d1d1f]">{formatCash(pool.availableLiquidity)} {pool.symbol}</strong>
+                    Cash available:{" "}
+                    <strong className="text-[var(--text)]">
+                      {formatCash(pool.availableLiquidity)} {pool.symbol}
+                    </strong>
                   </span>
                   {(pool.walletBalance ?? 0) > 0 && (
-                    <span className="text-[#0071e3]">
+                    <span className="text-[var(--text)]">
                       In wallet: <strong>{formatWalletBal(pool.walletBalance)} {pool.symbol}</strong>
                     </span>
                   )}
                   <span className="inline-flex items-center gap-2">
                     <span>How full:</span>
-                    <span className="w-16 h-1.5 rounded-full bg-[#e8e8ed] overflow-hidden inline-block">
+                    <span className="w-16 h-1.5 rounded-full bg-[var(--track)] overflow-hidden inline-block">
                       <span
-                        className={`block h-full ${
+                        className={`block h-full transition-[width] duration-500 ease-out ${
                           fullnessPct > (maxUtilPct ?? 100) || isRisky
-                            ? "bg-[#c41e3a]"
+                            ? "bg-[var(--fill)]"
                             : isWarning || fullnessPct >= 85
-                              ? "bg-[#92400e]"
-                              : "bg-[#0071e3]"
+                              ? "bg-[var(--fill)] opacity-75"
+                              : "bg-[var(--fill)] opacity-55"
                         }`}
                         style={{ width: `${fullnessPct}%` }}
                       />
                     </span>
-                    <strong className="text-[#1d1d1f]">{fullnessPct.toFixed(0)}%</strong>
+                    <strong className="text-[var(--text)]">{fullnessPct.toFixed(0)}%</strong>
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
                 <div className="text-left sm:text-right tabular-nums">
-                  <div className="text-[18px] font-semibold text-[#1e7e48]">
+                  <div className="text-[18px] font-semibold text-[var(--text)]">
                     {apyPct.toFixed(2)}%
                   </div>
-                  <div className="text-[12px] text-[#6e6e73]">yearly return</div>
+                  <div className="text-[12px] text-[var(--faint)]">yearly return</div>
                 </div>
 
                 {pool.userStaked > 0 ? (
@@ -163,7 +167,7 @@ export function TvlVelocityChart({
                     type="button"
                     onClick={() => onWithdrawPool(pool.poolId)}
                     disabled={busyAction !== null}
-                    className="h-9 px-4 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[13px] font-medium transition-colors disabled:opacity-50"
+                    className="h-9 px-4 rounded-full border border-[var(--border-highlight)] text-[var(--text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] text-[13px] font-medium transition-colors disabled:opacity-45"
                   >
                     Withdraw
                   </button>
@@ -172,12 +176,12 @@ export function TvlVelocityChart({
                     type="button"
                     onClick={() => onStakePool(pool.poolId)}
                     disabled={busyAction !== null}
-                    className="h-9 px-4 rounded-full bg-[#1d1d1f] text-[#ffffff] hover:bg-[#333336] text-[13px] font-medium transition-colors disabled:opacity-50"
+                    className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
                   >
                     Invest
                   </button>
                 ) : (
-                  <span className="h-9 px-3 inline-flex items-center rounded-full bg-[#f5f5f7] text-[#6e6e73] text-[13px]">
+                  <span className="h-9 px-3 inline-flex items-center rounded-full bg-[var(--surface-muted)] text-[var(--faint)] text-[13px]">
                     {isRisky ? "Blocked" : "View Only"}
                   </span>
                 )}
@@ -188,13 +192,14 @@ export function TvlVelocityChart({
       </div>
 
       {pools.length > 5 && (
-        <div className="pt-2 border-t border-[#efeff4] flex justify-end">
+        <div className="pt-2 border-t border-[var(--rule)] flex justify-end">
           <button
             type="button"
             onClick={onSeeAll}
-            className="text-[13px] font-medium text-[#0066cc] hover:underline"
+            className="group inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text)] hover:underline underline-offset-4"
           >
-            See all {pools.length} vaults &rarr;
+            <span>See all {pools.length} vaults</span>
+            <ArrowRight className="w-3.5 h-3.5 cta-arrow" />
           </button>
         </div>
       )}

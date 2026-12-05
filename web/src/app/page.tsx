@@ -107,7 +107,27 @@ function formatWalletBal(num: number | undefined): string {
 
 export default function SentinelYieldConsole() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [pools, setPools] = useState<LivePool[]>([]);
+
+  useEffect(() => {
+    const activeTheme =
+      document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    setTheme(activeTheme);
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        localStorage.setItem("sentinelyield-theme", next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [loadingPools, setLoadingPools] = useState<boolean>(true);
   const [lastUpdatedMs, setLastUpdatedMs] = useState<number | null>(null);
   const [agentOnline, setAgentOnline] = useState<boolean>(false);
@@ -914,7 +934,7 @@ export default function SentinelYieldConsole() {
       : 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f5f5f7] text-[#1d1d1f]">
+    <div className="min-h-screen flex flex-col text-[var(--text)]">
       <AppleNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -928,22 +948,24 @@ export default function SentinelYieldConsole() {
         loadingPools={loadingPools}
         onRefreshRates={() => void syncLivePools(true)}
         busy={busyAction !== null}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
       <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
         {actionBanner && (
           <div
-            className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 text-[13px] ${
-              actionBanner.tone === "success"
-                ? "border-[#b7e4c7] bg-[#eaf7ef] text-[#14532d]"
-                : actionBanner.tone === "error"
-                  ? "border-[#fecdd3] bg-[#fff0f2] text-[#881337]"
-                  : "border-[#d2d2d7] bg-[#ffffff] text-[#1d1d1f]"
+            className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 text-[13px] anim-rise ${
+              actionBanner.tone === "error"
+                ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-transparent"
+                : actionBanner.tone === "success"
+                  ? "border-[var(--border-highlight)] bg-[var(--surface-elevated)] text-[var(--text)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)]"
             }`}
           >
             <div>
               <p className="font-semibold text-[14px]">{actionBanner.title}</p>
-              <p className="mt-0.5 text-[13px] opacity-90">{actionBanner.detail}</p>
+              <p className="mt-0.5 text-[13px] opacity-85">{actionBanner.detail}</p>
             </div>
             <div className="flex items-center gap-3 text-[13px] font-medium">
               {actionBanner.etherscanUrl && (
@@ -951,7 +973,7 @@ export default function SentinelYieldConsole() {
                   href={actionBanner.etherscanUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 underline"
+                  className="inline-flex items-center gap-1 underline underline-offset-2"
                 >
                   View Receipt <ArrowUpRight className="w-3.5 h-3.5" />
                 </a>
@@ -961,7 +983,7 @@ export default function SentinelYieldConsole() {
                   href={actionBanner.hashscanUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 underline"
+                  className="inline-flex items-center gap-1 underline underline-offset-2"
                 >
                   Hedera Proof <ArrowUpRight className="w-3.5 h-3.5" />
                 </a>
@@ -970,50 +992,56 @@ export default function SentinelYieldConsole() {
           </div>
         )}
 
-        {/* OVERVIEW TAB — Simple, Visual, Zero-Jargon Experience */}
+        {/* OVERVIEW TAB — Simple, Minimalist Apple + Cruzo Monochrome Experience */}
         {activeTab === "overview" && (
           <div className="space-y-6">
-            {/* Band 1: Apple-Style Bold Dark Hero Showcase */}
-            <section className="bg-[#000000] text-[#ffffff] rounded-2xl p-6 sm:p-10">
+            {/* Band 1: Apple Minimalist Monochrome Hero Showcase */}
+            <section className="mono-card rounded-2xl p-6 sm:p-10 anim-rise">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-7 space-y-5">
-                  <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.12] text-[#ffffff]">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--muted)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--text)] pulse-dot-mono" />
+                    <span>Autonomous Vault Protection</span>
+                  </div>
+
+                  <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.12] text-[var(--text)]">
                     Smart savings that protect themselves.
                   </h1>
-                  <p className="text-[16px] sm:text-[18px] text-[#a1a1a6] leading-relaxed max-w-[560px]">
+                  <p className="text-[15px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-[560px]">
                     No complicated DeFi charts needed. Put your funds in once—our automated guardian
                     picks the safest high-earning vault and pulls your money out if a vault starts
                     losing cash.
                   </p>
 
                   {/* 3 Plain Live Metrics */}
-                  <div className="pt-2 flex flex-wrap items-center gap-3 text-[13px] tabular-nums">
-                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
-                      <strong className="text-[#2997ff]">
+                  <div className="pt-1 flex flex-wrap items-center gap-2.5 text-[13px] tabular-nums">
+                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
+                      <strong className="font-semibold">
                         {loadingPools && pools.length === 0 ? "..." : pools.length}
                       </strong>{" "}
-                      Vaults Checked Live
+                      <span className="text-[var(--muted)]">Vaults Checked Live</span>
                     </span>
-                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
-                      <strong className="text-[#e5566f]">
+                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
+                      <strong className="font-semibold">
                         {loadingPools && pools.length === 0 ? "..." : criticalPools.length}
                       </strong>{" "}
-                      Unsafe Vaults Skipped
+                      <span className="text-[var(--muted)]">Unsafe Vaults Skipped</span>
                     </span>
-                    <span className="px-3.5 py-1.5 rounded-full bg-[#161617] border border-[#2c2c2e] text-[#ffffff]">
-                      <strong className="text-[#3fc07a]">
+                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
+                      <strong className="font-semibold">
                         {policy ? `${policy.maxTvlDropPct}%` : "—"}
                       </strong>{" "}
-                      Auto-Rescue Rule
+                      <span className="text-[var(--muted)]">Auto-Rescue Rule</span>
                     </span>
                   </div>
                 </div>
 
                 {/* Right: Live "Top Pick" Quick Preview Card inside Hero */}
-                <div className="lg:col-span-5 bg-[#161617] border border-[#2c2c2e] rounded-2xl p-6 space-y-5">
+                <div className="lg:col-span-5 mono-subcard mono-card-interactive rounded-xl p-6 space-y-5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] text-[#a1a1a6]">Best Safe Vault Right Now</span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#172a1d] text-[#3fc07a] text-[12px] font-medium whitespace-nowrap shrink-0">
+                    <span className="text-[13px] text-[var(--muted)]">Best Safe Vault Right Now</span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[11px] font-medium whitespace-nowrap shrink-0">
+                      <CheckCircle2 className="w-3 h-3" />
                       Verified Safe
                     </span>
                   </div>
@@ -1022,24 +1050,24 @@ export default function SentinelYieldConsole() {
                     <>
                       <div className="flex items-baseline justify-between gap-4">
                         <div>
-                          <div className="text-[22px] font-semibold text-[#ffffff]">
+                          <div className="text-[22px] font-semibold text-[var(--text)]">
                             {bestStakeablePool.symbol} Savings
                           </div>
-                          <div className="text-[13px] text-[#a1a1a6]">
+                          <div className="text-[13px] text-[var(--muted)]">
                             via {bestStakeablePool.protocol}
                           </div>
                         </div>
                         <div className="text-right tabular-nums">
-                          <div className="text-[32px] font-semibold text-[#3fc07a] leading-none">
+                          <div className="text-[32px] font-semibold text-[var(--text)] leading-none">
                             {(bestStakeablePool.apyBps / 100).toFixed(2)}%
                           </div>
-                          <div className="text-[12px] text-[#a1a1a6] mt-1">yearly return</div>
+                          <div className="text-[12px] text-[var(--faint)] mt-1">yearly return</div>
                         </div>
                       </div>
 
-                      <div className="p-3.5 rounded-lg bg-[#000000] border border-[#2c2c2e] flex items-center justify-between text-[13px] tabular-nums">
-                        <span className="text-[#a1a1a6]">Available Cash</span>
-                        <span className="font-semibold text-[#ffffff]">
+                      <div className="p-3.5 rounded-xl bg-[var(--surface)] border border-[var(--border-subtle)] flex items-center justify-between text-[13px] tabular-nums">
+                        <span className="text-[var(--muted)]">Available Cash</span>
+                        <span className="font-semibold text-[var(--text)]">
                           {formatCash(bestStakeablePool.availableLiquidity)}{" "}
                           {bestStakeablePool.symbol}
                         </span>
@@ -1049,20 +1077,22 @@ export default function SentinelYieldConsole() {
                         type="button"
                         onClick={() => void handleStakePool(bestStakeablePool.poolId)}
                         disabled={busyAction !== null}
-                        className="w-full h-11 px-5 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                        className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
                       >
-                        {busyAction === `stake-${bestStakeablePool.poolId}` || busyAction === "stake-auto"
-                          ? "Investing..."
-                          : `Invest ${
-                              activeInvestPool?.poolId === bestStakeablePool.poolId && stakeAmount
-                                ? stakeAmount
-                                : getDefaultAmount(bestStakeablePool.symbol)
-                            } ${bestStakeablePool.symbol} in Best Vault`}
-                        <ArrowRight className="w-4 h-4" />
+                        <span>
+                          {busyAction === `stake-${bestStakeablePool.poolId}` || busyAction === "stake-auto"
+                            ? "Investing..."
+                            : `Invest ${
+                                activeInvestPool?.poolId === bestStakeablePool.poolId && stakeAmount
+                                  ? stakeAmount
+                                  : getDefaultAmount(bestStakeablePool.symbol)
+                              } ${bestStakeablePool.symbol} in Best Vault`}
+                        </span>
+                        <ArrowRight className="w-4 h-4 cta-arrow" />
                       </button>
                     </>
                   ) : (
-                    <div className="py-6 text-[14px] text-[#a1a1a6]">
+                    <div className="py-6 text-[14px] text-[var(--muted)]">
                       {loadingPools
                         ? "Scanning live savings vaults..."
                         : "Waiting for a healthy vault to open."}
@@ -1073,15 +1103,15 @@ export default function SentinelYieldConsole() {
             </section>
 
             {/* Band 2: Simple 2-Card Action Workspace ("Invest" & "Your Active Savings") */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left: Simple Invest Card */}
-              <section className="lg:col-span-6 h-full bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 flex flex-col justify-between gap-5">
+              <section className="lg:col-span-6 mono-card mono-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5 anim-rise anim-d1">
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                    <h2 className="text-[20px] font-semibold text-[var(--text)] tracking-tight">
                       1. Choose How Much to Invest
                     </h2>
-                    <p className="text-[14px] text-[#5c5c62] mt-1">
+                    <p className="text-[14px] text-[var(--muted)] mt-1">
                       Defaults to the #1 safest high-yield vault, or switch between any healthy vault below.
                     </p>
                   </div>
@@ -1089,19 +1119,19 @@ export default function SentinelYieldConsole() {
                   {activeInvestPool ? (
                     <div className="space-y-4">
                       {/* Vault Selector + Live MetaMask / Wallet Balance */}
-                      <div className="p-3.5 rounded-lg bg-[#f5f5f7] border border-[#e5e5ea] space-y-2">
-                        <div className="flex items-center justify-between gap-2 text-[12px] text-[#5c5c62]">
-                          <label htmlFor="invest-vault-select" className="font-medium text-[#1d1d1f]">
+                      <div className="p-3.5 rounded-xl mono-subcard space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+                          <label htmlFor="invest-vault-select" className="font-medium text-[var(--text)]">
                             Target Vault ({stakeablePools.length} open)
                           </label>
                           <span className="tabular-nums">
                             {connectedWallet ? "MetaMask" : "Wallet"}:{" "}
-                            <strong className="text-[#1d1d1f]">
+                            <strong className="text-[var(--text)]">
                               {formatWalletBal(activeInvestPool.walletBalance)}{" "}
                               {activeInvestPool.symbol}
                             </strong>
                             {sepoliaBalance ? (
-                              <span className="text-[#6e6e73]"> · {sepoliaBalance} ETH</span>
+                              <span className="text-[var(--faint)]"> · {sepoliaBalance} ETH</span>
                             ) : null}
                           </span>
                         </div>
@@ -1118,7 +1148,7 @@ export default function SentinelYieldConsole() {
                               bestStakeablePool && nextId === bestStakeablePool.poolId ? null : nextId
                             );
                           }}
-                          className="w-full h-9 rounded-full bg-[#ffffff] border border-[#d2d2d7] px-3.5 text-[13px] font-medium text-[#1d1d1f] focus:outline-none focus:border-[#0071e3]"
+                          className="w-full h-9 rounded-full bg-[var(--surface)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)] focus:outline-none focus:border-[var(--border-highlight)]"
                         >
                           {stakeablePools.map((pool, idx) => (
                             <option key={pool.poolId} value={pool.poolId}>
@@ -1139,8 +1169,8 @@ export default function SentinelYieldConsole() {
                             onClick={() => setStakeAmount(amt)}
                             className={`h-9 px-4 rounded-full text-[13px] tabular-nums transition-colors ${
                               stakeAmount === amt
-                                ? "bg-[#1d1d1f] text-[#ffffff] font-medium"
-                                : "bg-[#f5f5f7] text-[#1d1d1f] hover:bg-[#e8e8ed]"
+                                ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                                : "mono-btn-secondary"
                             }`}
                           >
                             {amt} {activeInvestPool.symbol}
@@ -1149,15 +1179,15 @@ export default function SentinelYieldConsole() {
                       </div>
 
                       {/* Custom Input + Earnings Preview */}
-                      <div className="p-4 rounded-lg bg-[#f5f5f7] border border-[#e5e5ea] space-y-3">
+                      <div className="p-4 rounded-xl mono-subcard space-y-3">
                         <div className="flex items-center justify-between gap-3">
                           <label
                             htmlFor="simple-stake-input"
-                            className="text-[13px] font-medium text-[#1d1d1f]"
+                            className="text-[13px] font-medium text-[var(--text)]"
                           >
                             Amount to invest
                           </label>
-                          <div className="flex items-center h-9 rounded-full bg-[#ffffff] border border-[#d2d2d7] px-3.5">
+                          <div className="flex items-center h-9 rounded-full bg-[var(--surface)] border border-[var(--border-strong)] px-3.5 focus-within:border-[var(--border-highlight)]">
                             <input
                               id="simple-stake-input"
                               type="number"
@@ -1165,17 +1195,17 @@ export default function SentinelYieldConsole() {
                               step="any"
                               value={stakeAmount}
                               onChange={(e) => setStakeAmount(e.target.value)}
-                              className="w-24 text-[14px] font-semibold text-[#1d1d1f] tabular-nums focus:outline-none"
+                              className="w-24 bg-transparent text-[14px] font-semibold text-[var(--text)] tabular-nums focus:outline-none"
                             />
-                            <span className="text-[13px] text-[#5c5c62]">
+                            <span className="text-[13px] text-[var(--muted)]">
                               {activeInvestPool.symbol}
                             </span>
                           </div>
                         </div>
 
-                        <div className="pt-2.5 border-t border-[#e5e5ea] flex items-center justify-between text-[13px] tabular-nums">
-                          <span className="text-[#5c5c62]">Estimated yearly profit</span>
-                          <span className="font-semibold text-[#1e7e48]">
+                        <div className="pt-2.5 border-t border-[var(--rule)] flex items-center justify-between text-[13px] tabular-nums">
+                          <span className="text-[var(--muted)]">Estimated yearly profit</span>
+                          <span className="font-semibold text-[var(--text)]">
                             +{estAnnualEarnings > 0 && estAnnualEarnings < 1
                               ? estAnnualEarnings.toFixed(4)
                               : estAnnualEarnings.toFixed(2)}{" "}
@@ -1185,15 +1215,15 @@ export default function SentinelYieldConsole() {
                       </div>
 
                       {/* Plain-English Auto-Exit Safety Shield Toggle */}
-                      <label className="flex items-start gap-2.5 text-[13px] text-[#5c5c62] cursor-pointer">
+                      <label className="flex items-start gap-2.5 text-[13px] text-[var(--muted)] cursor-pointer">
                         <input
                           type="checkbox"
                           checked={enableAutoExitGuard}
                           onChange={(e) => setEnableAutoExitGuard(e.target.checked)}
-                          className="mt-1 h-4 w-4 rounded border-[#d2d2d7] accent-[#0071e3]"
+                          className="mt-1 h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--btn-primary-bg)]"
                         />
                         <span>
-                          <strong className="text-[#1d1d1f] font-medium">
+                          <strong className="text-[var(--text)] font-medium">
                             Turn on 24/7 Auto-Rescue
                           </strong>{" "}
                           {policy
@@ -1206,7 +1236,7 @@ export default function SentinelYieldConsole() {
                         type="button"
                         onClick={() => void handleStakePool(activeInvestPool.poolId)}
                         disabled={busyAction !== null}
-                        className="w-full h-11 rounded-full bg-[#0071e3] text-[#ffffff] text-[14px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
+                        className="w-full h-11 rounded-full mono-btn-primary text-[14px] font-medium disabled:opacity-45"
                       >
                         {busyAction === `stake-${activeInvestPool.poolId}` || busyAction === "stake-auto"
                           ? "Investing Safely..."
@@ -1220,7 +1250,7 @@ export default function SentinelYieldConsole() {
                       </button>
                     </div>
                   ) : (
-                    <div className="p-5 rounded-lg bg-[#f5f5f7] text-[14px] text-[#5c5c62]">
+                    <div className="p-5 rounded-xl mono-subcard text-[14px] text-[var(--muted)]">
                       {loadingPools
                         ? "Checking live vaults across networks..."
                         : "No safe vaults are open right now."}
@@ -1228,26 +1258,40 @@ export default function SentinelYieldConsole() {
                   )}
                 </div>
 
-                {criticalPools.length > 0 && (
-                  <div className="flex items-start gap-2.5 rounded-lg bg-[#fffbeb] border border-[#fde68a] p-3.5 text-[13px] text-[#92400e]">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Auto-Skipped {criticalPools.length} Risky Vaults:</strong> They are
-                      overloaded or unstable right now, which makes withdrawing unsafe.
-                    </span>
+                <div className="space-y-3">
+                  {criticalPools.length > 0 && (
+                    <div className="flex items-start gap-2.5 rounded-xl mono-subcard p-3.5 text-[13px] text-[var(--muted)]">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--text)]" />
+                      <span>
+                        <strong className="text-[var(--text)]">
+                          Auto-Skipped {criticalPools.length} Risky Vaults:
+                        </strong>{" "}
+                        They are overloaded or unstable right now, which makes withdrawing unsafe.
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-3 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
+                    <span>Auto-picks the healthiest high-yield vault</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("vaults")}
+                      className="text-[var(--text)] font-medium hover:underline underline-offset-4"
+                    >
+                      Compare all vaults &rarr;
+                    </button>
                   </div>
-                )}
+                </div>
               </section>
 
               {/* Right: Your Active Savings & Safety Shield */}
-              <section className="lg:col-span-6 h-full bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 flex flex-col justify-between gap-5">
+              <section className="lg:col-span-6 mono-card mono-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5 anim-rise anim-d2">
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                      <h2 className="text-[20px] font-semibold text-[var(--text)] tracking-tight">
                         2. Your Protected Savings
                       </h2>
-                      <p className="text-[14px] text-[#5c5c62] mt-1">
+                      <p className="text-[14px] text-[var(--muted)] mt-1">
                         Watched every moment. Withdraw anytime or let auto-rescue protect you.
                       </p>
                     </div>
@@ -1257,7 +1301,7 @@ export default function SentinelYieldConsole() {
                           type="button"
                           onClick={() => void handleWithdrawPool()}
                           disabled={busyAction !== null}
-                          className="h-7 px-3 rounded-full border border-[#c41e3a] text-[#c41e3a] text-[12px] font-medium hover:bg-[#fff0f2] transition-colors disabled:opacity-50"
+                          className="h-7 px-3 rounded-full border border-[var(--border-highlight)] text-[var(--text)] text-[12px] font-medium hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] transition-colors disabled:opacity-45"
                         >
                           {busyAction === "withdraw-all" ? "Withdrawing..." : "Withdraw All"}
                         </button>
@@ -1265,8 +1309,8 @@ export default function SentinelYieldConsole() {
                       <span
                         className={`px-3 py-1 rounded-full text-[12px] font-medium ${
                           stakedPools.length > 0
-                            ? "bg-[#eaf7ef] text-[#1e7e48]"
-                            : "bg-[#f5f5f7] text-[#5c5c62]"
+                            ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                            : "bg-[var(--surface-muted)] text-[var(--muted)] border border-[var(--border-subtle)]"
                         }`}
                       >
                         {stakedPools.length} Active
@@ -1283,27 +1327,27 @@ export default function SentinelYieldConsole() {
                         return (
                           <div
                             key={sp.poolId}
-                            className={`p-4 rounded-lg border space-y-3 ${
+                            className={`p-4 rounded-xl border space-y-3 transition-colors ${
                               isCrit
-                                ? "border-[#fecdd3] bg-[#fff0f2]"
+                                ? "border-[var(--border-highlight)] bg-[var(--surface-elevated)]"
                                 : isWarn
-                                  ? "border-[#fde68a] bg-[#fffbeb]"
-                                  : "border-[#e5e5ea] bg-[#f5f5f7]"
+                                  ? "border-dashed border-[var(--border-strong)] bg-[var(--surface-muted)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--surface-muted)]"
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-[16px] font-semibold text-[#1d1d1f]">
+                                  <span className="text-[16px] font-semibold text-[var(--text)]">
                                     {sp.symbol} via {sp.protocol}
                                   </span>
                                   <span
                                     className={`px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
                                       isCrit
-                                        ? "bg-[#c41e3a] text-[#ffffff]"
+                                        ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
                                         : isWarn
-                                          ? "bg-[#92400e] text-[#ffffff]"
-                                          : "bg-[#eaf7ef] text-[#1e7e48]"
+                                          ? "border border-dashed border-[var(--border-highlight)] text-[var(--text)]"
+                                          : "bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--text)]"
                                     }`}
                                   >
                                     {isCrit
@@ -1315,12 +1359,12 @@ export default function SentinelYieldConsole() {
                                           : "Safe & Guarded"}
                                   </span>
                                   {activeGuard && (
-                                    <span className="px-2 py-0.5 rounded-full bg-[#ffffff] border border-[#e5e5ea] text-[#5c5c62] text-[11px] font-medium">
+                                    <span className="px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--muted)] text-[11px] font-medium">
                                       {GUARD_LABELS[activeGuard]}
                                     </span>
                                   )}
                                 </div>
-                                <p className="text-[13px] text-[#5c5c62] mt-0.5">
+                                <p className="text-[13px] text-[var(--muted)] mt-0.5">
                                   {sp.severity === "SAFE"
                                     ? "Healthy cash reserves and normal activity"
                                     : sp.reason}
@@ -1331,7 +1375,7 @@ export default function SentinelYieldConsole() {
                                 type="button"
                                 onClick={() => void handleWithdrawPool(sp.poolId)}
                                 disabled={busyAction !== null}
-                                className="h-9 px-4 rounded-full border border-[#c41e3a] bg-[#ffffff] text-[13px] font-medium text-[#c41e3a] hover:bg-[#fff0f2] transition-colors disabled:opacity-50"
+                                className="h-9 px-4 rounded-full border border-[var(--border-highlight)] text-[13px] font-medium text-[var(--text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] transition-colors disabled:opacity-45"
                               >
                                 {busyAction === `withdraw-${sp.poolId}`
                                   ? "Withdrawing..."
@@ -1339,22 +1383,22 @@ export default function SentinelYieldConsole() {
                               </button>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[#e5e5ea] text-[13px] tabular-nums">
+                            <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[var(--rule)] text-[13px] tabular-nums">
                               <div>
-                                <div className="text-[12px] text-[#6e6e73]">Your Balance</div>
-                                <div className="font-semibold text-[#1e7e48]">
+                                <div className="text-[12px] text-[var(--faint)]">Your Balance</div>
+                                <div className="font-semibold text-[var(--text)]">
                                   {sp.userStaked.toFixed(4)} {sp.symbol}
                                 </div>
                               </div>
                               <div>
-                                <div className="text-[12px] text-[#6e6e73]">Yearly Return</div>
-                                <div className="font-semibold text-[#1d1d1f]">
+                                <div className="text-[12px] text-[var(--faint)]">Yearly Return</div>
+                                <div className="font-semibold text-[var(--text)]">
                                   {(sp.apyBps / 100).toFixed(2)}%
                                 </div>
                               </div>
                               <div>
-                                <div className="text-[12px] text-[#6e6e73]">10m Cash Drop</div>
-                                <div className="font-semibold text-[#1d1d1f]">
+                                <div className="text-[12px] text-[var(--faint)]">10m Cash Drop</div>
+                                <div className="font-semibold text-[var(--text)]">
                                   {(sp.tvlDropPct ?? 0).toFixed(1)}%
                                 </div>
                               </div>
@@ -1364,28 +1408,50 @@ export default function SentinelYieldConsole() {
                       })}
                     </div>
                   ) : (
-                    <div className="p-6 rounded-lg border border-dashed border-[#d2d2d7] bg-[#f5f5f7] text-center space-y-2">
-                      <ShieldCheck className="w-7 h-7 text-[#1e7e48] mx-auto" />
-                      <div className="text-[15px] font-semibold text-[#1d1d1f]">
-                        Ready to guard your first deposit
+                    <div className="space-y-3">
+                      <div className="p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-muted)] text-center space-y-2">
+                        <ShieldCheck className="w-7 h-7 text-[var(--text)] mx-auto icon-lift" />
+                        <div className="text-[15px] font-semibold text-[var(--text)]">
+                          Ready to guard your first deposit
+                        </div>
+                        <p className="text-[13px] text-[var(--muted)] max-w-sm mx-auto">
+                          Once you invest on the left, your balance appears here with a live 24/7
+                          safety shield and 1-click withdrawal.
+                        </p>
                       </div>
-                      <p className="text-[13px] text-[#5c5c62] max-w-sm mx-auto">
-                        Once you invest on the left, your balance appears here with a live 24/7
-                        safety shield and 1-click withdrawal.
-                      </p>
+                      <div className="grid grid-cols-3 gap-2.5 text-center text-[12px] tabular-nums">
+                        <div className="p-3 rounded-xl mono-subcard">
+                          <div className="font-semibold text-[var(--text)]">
+                            {policy ? `${policy.fastVelocityDropPct}%` : "—"} in{" "}
+                            {policy ? `${Math.round(policy.fastVelocityWindowMs / 60000)}m` : "—"}
+                          </div>
+                          <div className="text-[var(--muted)] mt-0.5">Early caution exit</div>
+                        </div>
+                        <div className="p-3 rounded-xl mono-subcard">
+                          <div className="font-semibold text-[var(--text)]">
+                            {policy ? `${policy.maxTvlDropPct}%` : "—"} in{" "}
+                            {policy ? `${Math.round(policy.windowMs / 60000)}m` : "—"}
+                          </div>
+                          <div className="text-[var(--muted)] mt-0.5">Full rescue rule</div>
+                        </div>
+                        <div className="p-3 rounded-xl mono-subcard">
+                          <div className="font-semibold text-[var(--text)]">24/7</div>
+                          <div className="text-[var(--muted)] mt-0.5">On-chain proof</div>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#5c5c62]">
+                <div className="pt-3 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <Lock className="w-3.5 h-3.5 text-[#1d1d1f]" />
+                    <Lock className="w-3.5 h-3.5 text-[var(--text)]" />
                     Protected by on-chain safety lock
                   </span>
                   <button
                     type="button"
                     onClick={() => setActiveTab("safety")}
-                    className="text-[#0066cc] font-medium hover:underline"
+                    className="text-[var(--text)] font-medium hover:underline underline-offset-4"
                   >
                     Verify security &rarr;
                   </button>
@@ -1394,18 +1460,18 @@ export default function SentinelYieldConsole() {
             </div>
 
             {/* Band 3: Top Vaults at a Glance */}
-            <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl p-6 space-y-4">
+            <section className="mono-card rounded-2xl p-6 space-y-4 anim-rise anim-d3">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="text-[20px] font-semibold text-[#1d1d1f] tracking-tight">
+                  <h2 className="text-[20px] font-semibold text-[var(--text)] tracking-tight">
                     Live Savings Vaults at a Glance
                   </h2>
-                  <p className="text-[14px] text-[#5c5c62] mt-0.5">
-                    Green vaults are healthy and open. Red vaults are too full and skipped for your
-                    protection.
+                  <p className="text-[14px] text-[var(--muted)] mt-0.5">
+                    Safe vaults are verified and open. Blocked vaults are too full or unstable and
+                    skipped automatically.
                   </p>
                 </div>
-                <span className="text-[12px] text-[#6e6e73] tabular-nums">
+                <span className="text-[12px] text-[var(--faint)] tabular-nums">
                   {lastUpdatedMs
                     ? `Updated ${new Date(lastUpdatedMs).toLocaleTimeString()}`
                     : "Updating..."}
@@ -1423,7 +1489,7 @@ export default function SentinelYieldConsole() {
               />
             </section>
 
-            {/* Band 4: Apple Dark Interactive "Why Automated Protection Matters" */}
+            {/* Band 4: Apple Minimalist Interactive "Why Automated Protection Matters" */}
             <AppleProductTour
               rescueDropPct={policy?.maxTvlDropPct ?? null}
               windowMinutes={policy ? Math.round(policy.windowMs / 60000) : null}
@@ -1438,22 +1504,22 @@ export default function SentinelYieldConsole() {
 
         {/* ALL VAULTS TAB — Full Searchable List in Plain English */}
         {activeTab === "vaults" && (
-          <div className="space-y-5">
+          <div className="space-y-5 anim-rise">
             <div>
-              <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+              <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text)]">
                 All Live Savings Vaults ({filteredPools.length} of {pools.length})
               </h1>
-              <p className="text-[14px] text-[#5c5c62] mt-1">
+              <p className="text-[14px] text-[var(--muted)] mt-1">
                 {protocolsList.length > 1
                   ? `Live lending vaults discovered across ${protocolsList.slice(1).join(", ")}.`
                   : "Discovering live lending vaults across connected networks..."}
               </p>
             </div>
 
-            <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
+            <section className="mono-card rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-[var(--rule)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex max-w-full overflow-x-auto rounded-full bg-[#f5f5f7] border border-[#e5e5ea] p-0.5 text-[13px]">
+                  <div className="inline-flex max-w-full overflow-x-auto rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] p-0.5 text-[13px]">
                     {protocolsList.map((proto) => (
                       <button
                         key={proto}
@@ -1461,8 +1527,8 @@ export default function SentinelYieldConsole() {
                         onClick={() => setProtocolFilter(proto)}
                         className={`px-3.5 py-1 rounded-full whitespace-nowrap transition-colors ${
                           protocolFilter === proto
-                            ? "bg-[#ffffff] text-[#1d1d1f] font-medium border border-[#e5e5ea]"
-                            : "text-[#5c5c62] hover:text-[#1d1d1f]"
+                            ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                            : "text-[var(--muted)] hover:text-[var(--text)]"
                         }`}
                       >
                         {proto === "ALL" ? "All Providers" : proto}
@@ -1470,7 +1536,7 @@ export default function SentinelYieldConsole() {
                     ))}
                   </div>
 
-                  <div className="inline-flex rounded-full bg-[#f5f5f7] border border-[#e5e5ea] p-0.5 text-[13px]">
+                  <div className="inline-flex rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] p-0.5 text-[13px]">
                     {(
                       [
                         { id: "ALL", label: "All" },
@@ -1484,8 +1550,8 @@ export default function SentinelYieldConsole() {
                         onClick={() => setHealthFilter(hf.id)}
                         className={`px-3 py-1 rounded-full whitespace-nowrap transition-colors ${
                           healthFilter === hf.id
-                            ? "bg-[#ffffff] text-[#1d1d1f] font-medium border border-[#e5e5ea]"
-                            : "text-[#5c5c62] hover:text-[#1d1d1f]"
+                            ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                            : "text-[var(--muted)] hover:text-[var(--text)]"
                         }`}
                       >
                         {hf.label}
@@ -1495,14 +1561,14 @@ export default function SentinelYieldConsole() {
                 </div>
 
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#6e6e73]" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--faint)]" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search asset or vault..."
                     aria-label="Search vaults"
-                    className="w-48 h-9 rounded-full border border-[#d2d2d7] bg-[#ffffff] pl-8 pr-3 text-[13px] text-[#1d1d1f] placeholder:text-[#6e6e73] focus:outline-none focus:border-[#0071e3]"
+                    className="w-48 h-9 rounded-full border border-[var(--border-strong)] bg-[var(--surface-muted)] pl-8 pr-3 text-[13px] text-[var(--text)] placeholder:text-[var(--faint)] focus:outline-none focus:border-[var(--border-highlight)]"
                   />
                 </div>
               </div>
@@ -1511,7 +1577,7 @@ export default function SentinelYieldConsole() {
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse text-[13px]">
                   <thead>
-                    <tr className="border-b border-[#e5e5ea] text-[12px] text-[#6e6e73]">
+                    <tr className="border-b border-[var(--rule)] text-[12px] text-[var(--faint)]">
                       <th className="py-3 px-5 font-normal">Vault</th>
                       <th className="py-3 px-3 font-normal">Network</th>
                       <th className="py-3 px-3 text-right font-normal">Cash Available</th>
@@ -1523,85 +1589,81 @@ export default function SentinelYieldConsole() {
                       <th className="py-3 px-5 text-right font-normal">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#efeff4]">
+                  <tbody className="divide-y divide-[var(--rule)]">
                     {filteredPools.map((pool) => {
                       const isBest = bestStakeablePool?.poolId === pool.poolId;
                       return (
                         <tr
                           key={pool.poolId}
-                          className={
-                            pool.userStaked > 0
-                              ? "bg-[#f4fbf7]"
-                              : isBest
-                                ? "bg-[#f8fbff]"
-                                : "bg-[#ffffff]"
-                          }
+                          className={`transition-colors ${
+                            pool.userStaked > 0 || isBest
+                              ? "bg-[var(--surface-muted)]"
+                              : "hover:bg-[var(--surface-muted)]"
+                          }`}
                         >
                           <td className="py-3.5 px-5">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-medium text-[#1d1d1f]">
+                              <span className="font-medium text-[var(--text)]">
                                 {pool.symbol} Vault
                               </span>
                               {isBest && (
-                                <span className="px-2 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[11px] font-medium">
+                                <span className="px-2 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[11px] font-medium">
                                   Top Pick
                                 </span>
                               )}
                               {pool.userStaked > 0 && (
-                                <span className="px-2 py-0.5 rounded-full bg-[#1d1d1f] text-[#ffffff] text-[11px] font-medium">
+                                <span className="px-2 py-0.5 rounded-full border border-[var(--border-highlight)] text-[var(--text)] text-[11px] font-medium">
                                   Active
                                 </span>
                               )}
                             </div>
-                            <div className="text-[12px] text-[#6e6e73] mt-0.5">{pool.protocol}</div>
+                            <div className="text-[12px] text-[var(--faint)] mt-0.5">{pool.protocol}</div>
                           </td>
-                          <td className="py-3.5 px-3 text-[#5c5c62]">{pool.chain}</td>
-                          <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
+                          <td className="py-3.5 px-3 text-[var(--muted)]">{pool.chain}</td>
+                          <td className="py-3.5 px-3 text-right tabular-nums text-[var(--text)]">
                             {formatCash(pool.availableLiquidity)} {pool.symbol}
                           </td>
                           <td
-                            className={`py-3.5 px-3 text-right tabular-nums font-medium ${
+                            className={`py-3.5 px-3 text-right tabular-nums ${
                               pool.severity === "CRITICAL" ||
                               (policy != null && pool.utilizationBps > policy.maxUtilizationBps)
-                                ? "text-[#c41e3a]"
-                                : pool.severity === "WARNING" || pool.utilizationBps >= 8500
-                                  ? "text-[#92400e]"
-                                  : "text-[#1d1d1f]"
+                                ? "font-semibold text-[var(--text)] underline decoration-dotted underline-offset-4"
+                                : "font-medium text-[var(--muted)]"
                             }`}
                           >
                             {(pool.utilizationBps / 100).toFixed(0)}%
                           </td>
-                          <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-[#1e7e48]">
+                          <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-[var(--text)]">
                             {(pool.apyBps / 100).toFixed(2)}%
                           </td>
                           <td className="py-3.5 px-3 text-right tabular-nums">
                             {(pool.walletBalance ?? 0) > 0 ? (
-                              <span className="font-medium text-[#0071e3]">
+                              <span className="font-medium text-[var(--text)]">
                                 {formatWalletBal(pool.walletBalance)} {pool.symbol}
                               </span>
                             ) : (
-                              <span className="text-[#6e6e73]">0</span>
+                              <span className="text-[var(--faint)]">0</span>
                             )}
                           </td>
                           <td className="py-3.5 px-3 text-right tabular-nums">
                             {pool.userStaked > 0 ? (
-                              <span className="font-medium text-[#1e7e48]">
+                              <span className="font-semibold text-[var(--text)]">
                                 {pool.userStaked.toFixed(4)} {pool.symbol}
                               </span>
                             ) : (
-                              <span className="text-[#6e6e73]">0</span>
+                              <span className="text-[var(--faint)]">0</span>
                             )}
                           </td>
                           <td className="py-3.5 px-3">
                             <div className="flex items-center gap-1.5">
                               {pool.severity === "SAFE" && !pool.blacklisted ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[#1e7e48]" />
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
                               ) : pool.severity === "WARNING" && !pool.blacklisted ? (
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[#92400e]" />
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
                               ) : (
-                                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[#c41e3a]" />
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
                               )}
-                              <span className="text-[12px] text-[#5c5c62]">
+                              <span className="text-[12px] text-[var(--muted)]">
                                 {formatSafetyLabel(pool)}
                               </span>
                             </div>
@@ -1612,7 +1674,7 @@ export default function SentinelYieldConsole() {
                                 type="button"
                                 onClick={() => void handleWithdrawPool(pool.poolId)}
                                 disabled={busyAction !== null}
-                                className="h-8 px-3.5 rounded-full border border-[#c41e3a] text-[#c41e3a] bg-[#ffffff] hover:bg-[#fff0f2] text-[12px] font-medium disabled:opacity-50"
+                                className="h-8 px-3.5 rounded-full border border-[var(--border-highlight)] text-[var(--text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] text-[12px] font-medium transition-colors disabled:opacity-45"
                               >
                                 Withdraw
                               </button>
@@ -1621,12 +1683,12 @@ export default function SentinelYieldConsole() {
                                 type="button"
                                 onClick={() => void handleStakePool(pool.poolId)}
                                 disabled={busyAction !== null}
-                                className="h-8 px-3.5 rounded-full bg-[#1d1d1f] text-[#ffffff] hover:bg-[#333336] text-[12px] font-medium disabled:opacity-50"
+                                className="h-8 px-3.5 rounded-full mono-btn-primary text-[12px] font-medium disabled:opacity-45"
                               >
                                 Invest
                               </button>
                             ) : (
-                              <span className="text-[12px] text-[#6e6e73]">
+                              <span className="text-[12px] text-[var(--faint)]">
                                 {pool.severity === "CRITICAL" || pool.blacklisted ? "Skipped" : "View Only"}
                               </span>
                             )}
@@ -1639,28 +1701,28 @@ export default function SentinelYieldConsole() {
               </div>
 
               {/* Mobile 2-line List */}
-              <div className="md:hidden divide-y divide-[#efeff4]">
+              <div className="md:hidden divide-y divide-[var(--rule)]">
                 {filteredPools.map((pool) => (
                   <div key={pool.poolId} className="px-5 py-3.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="text-[14px] font-semibold text-[#1d1d1f]">
+                        <div className="text-[14px] font-semibold text-[var(--text)]">
                           {pool.symbol} Vault · {pool.protocol}
                         </div>
-                        <div className="text-[12px] text-[#5c5c62]">
+                        <div className="text-[12px] text-[var(--muted)]">
                           {(pool.utilizationBps / 100).toFixed(0)}% full ·{" "}
                           {formatSafetyLabel(pool)}
                         </div>
                       </div>
-                      <span className="text-[15px] font-semibold text-[#1e7e48] tabular-nums">
+                      <span className="text-[15px] font-semibold text-[var(--text)] tabular-nums">
                         {(pool.apyBps / 100).toFixed(2)}%
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[12px] tabular-nums">
-                      <span className="text-[#5c5c62]">
+                      <span className="text-[var(--muted)]">
                         Cash: {formatCash(pool.availableLiquidity)} {pool.symbol}
                         {(pool.walletBalance ?? 0) > 0 && (
-                          <span className="text-[#0071e3]">
+                          <span className="text-[var(--text)] font-medium">
                             {" "}· Wallet: {formatWalletBal(pool.walletBalance)}
                           </span>
                         )}
@@ -1669,7 +1731,7 @@ export default function SentinelYieldConsole() {
                         <button
                           type="button"
                           onClick={() => void handleWithdrawPool(pool.poolId)}
-                          className="h-7 px-3 rounded-full border border-[#c41e3a] text-[#c41e3a] font-medium"
+                          className="h-7 px-3 rounded-full border border-[var(--border-highlight)] text-[var(--text)] font-medium"
                         >
                           Withdraw
                         </button>
@@ -1677,12 +1739,12 @@ export default function SentinelYieldConsole() {
                         <button
                           type="button"
                           onClick={() => void handleStakePool(pool.poolId)}
-                          className="h-7 px-3 rounded-full bg-[#1d1d1f] text-[#ffffff] font-medium"
+                          className="h-7 px-3 rounded-full mono-btn-primary font-medium"
                         >
                           Invest
                         </button>
                       ) : (
-                        <span className="text-[#6e6e73]">
+                        <span className="text-[var(--faint)]">
                           {pool.severity === "CRITICAL" || pool.blacklisted ? "Skipped" : "View Only"}
                         </span>
                       )}
@@ -1696,12 +1758,12 @@ export default function SentinelYieldConsole() {
 
         {/* SAFETY & PROOFS TAB — Plain-English Verification for Judges & Curious Users */}
         {activeTab === "safety" && (
-          <div className="space-y-6">
+          <div className="space-y-6 anim-rise">
             <div>
-              <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+              <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text)]">
                 Safety Controls &amp; Public Proofs
               </h1>
-              <p className="text-[14px] text-[#5c5c62] mt-1">
+              <p className="text-[14px] text-[var(--muted)] mt-1">
                 Every safety rule, wallet permission, and fee receipt is verifiable directly on the
                 Ethereum Sepolia and Hedera blockchains.
               </p>
@@ -1736,8 +1798,8 @@ export default function SentinelYieldConsole() {
         )}
       </main>
 
-      <footer className="border-t border-[#e5e5ea] bg-[#ffffff] mt-auto">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e73]">
+      <footer className="border-t border-[var(--border-subtle)] bg-[var(--surface)] mt-auto">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[var(--faint)]">
           <span>SentinelYield · Automated Yield &amp; Protection</span>
           <div className="flex flex-wrap items-center gap-4">
             {sepoliaAccount && (
@@ -1745,7 +1807,7 @@ export default function SentinelYieldConsole() {
                 href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
                 target="_blank"
                 rel="noreferrer"
-                className="hover:text-[#1d1d1f]"
+                className="hover:text-[var(--text)] transition-colors"
               >
                 Sepolia Wallet
               </a>
@@ -1755,7 +1817,7 @@ export default function SentinelYieldConsole() {
                 href={`https://hashscan.io/testnet/account/${hederaAccount}`}
                 target="_blank"
                 rel="noreferrer"
-                className="hover:text-[#1d1d1f]"
+                className="hover:text-[var(--text)] transition-colors"
               >
                 Hedera Wallet ({hederaAccount})
               </a>

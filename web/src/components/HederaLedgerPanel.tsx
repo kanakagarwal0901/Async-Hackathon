@@ -37,11 +37,11 @@ export function HederaLedgerPanel({
   const revPct = totalFlow > 0 ? (rev / totalFlow) * 100 : 100;
 
   return (
-    <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
-      <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
+    <section className="mono-card rounded-2xl overflow-hidden anim-rise anim-d2">
+      <div className="px-5 py-4 border-b border-[var(--rule)] flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
+            <h2 className="text-[16px] font-semibold text-[var(--text)] tracking-tight">
               Service Earnings &amp; Public Receipts (Hedera x402)
             </h2>
             {pnlSummary?.hcsTopicId && (
@@ -49,17 +49,17 @@ export function HederaLedgerPanel({
                 href={`https://hashscan.io/testnet/topic/${pnlSummary.hcsTopicId}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[#f5f5f7] text-[12px] text-[#0066cc] hover:underline"
+                className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] text-[var(--text)] hover:underline"
               >
                 Topic {pnlSummary.hcsTopicId} <ArrowUpRight className="w-3 h-3" />
               </a>
             )}
           </div>
-          <p className="text-[13px] text-[#5c5c62] mt-0.5 tabular-nums">
+          <p className="text-[13px] text-[var(--muted)] mt-0.5 tabular-nums">
             {pnlSummary ? (
               <>
                 Net Earnings{" "}
-                <strong className={pnlSummary.isProfitable ? "text-[#1e7e48]" : "text-[#c41e3a]"}>
+                <strong className="text-[var(--text)]">
                   {net >= 0 ? `+${net.toFixed(4)}` : net.toFixed(4)} HBAR
                 </strong>{" "}
                 · Fees Earned {rev.toFixed(2)} HBAR · Data Costs {cost.toFixed(4)} HBAR
@@ -74,7 +74,7 @@ export function HederaLedgerPanel({
           type="button"
           onClick={onRunX402AutoPay}
           disabled={busyAction !== null}
-          className="h-9 px-4 rounded-full bg-[#1d1d1f] text-[#ffffff] text-[13px] font-medium hover:bg-[#333336] transition-colors disabled:opacity-50"
+          className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
         >
           {busyAction === "x402"
             ? "Processing Payment..."
@@ -84,7 +84,7 @@ export function HederaLedgerPanel({
         </button>
       </div>
 
-      <div className="px-5 py-3 border-b border-[#efeff4] bg-[#fbfbfd] flex flex-wrap items-center justify-between gap-4">
+      <div className="px-5 py-3 border-b border-[var(--rule)] bg-[var(--surface-muted)] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-1.5">
           {(["ALL", "REVENUE", "COST", "AUDIT"] as LedgerFilter[]).map((item) => (
             <button
@@ -93,8 +93,8 @@ export function HederaLedgerPanel({
               onClick={() => setFilter(item)}
               className={`px-3 py-1 rounded-full text-[13px] transition-colors ${
                 filter === item
-                  ? "bg-[#1d1d1f] text-[#ffffff] font-medium"
-                  : "bg-[#f0f0f3] text-[#5c5c62] hover:text-[#1d1d1f]"
+                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
+                  : "bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--muted)] hover:text-[var(--text)]"
               }`}
             >
               {item === "ALL"
@@ -110,21 +110,27 @@ export function HederaLedgerPanel({
 
         {totalFlow > 0 && (
           <div className="flex items-center gap-3 min-w-[220px]">
-            <div className="w-32 h-2 rounded-full overflow-hidden bg-[#f0f0f3] flex">
-              <div style={{ width: `${revPct}%` }} className="h-full bg-[#1e7e48]" />
-              <div className="w-[2px] h-full bg-[#ffffff]" />
-              <div style={{ width: `${100 - revPct}%` }} className="h-full bg-[#6e6e73]" />
+            <div className="w-32 h-2 rounded-full overflow-hidden bg-[var(--track)] flex">
+              <div
+                style={{ width: `${revPct}%` }}
+                className="h-full bg-[var(--fill)] transition-[width] duration-500 ease-out"
+              />
+              <div className="w-[2px] h-full bg-[var(--surface-solid)]" />
+              <div
+                style={{ width: `${100 - revPct}%` }}
+                className="h-full bg-[var(--fill-soft)] opacity-50 transition-[width] duration-500 ease-out"
+              />
             </div>
-            <span className="text-[12px] text-[#5c5c62] tabular-nums">
+            <span className="text-[12px] text-[var(--muted)] tabular-nums">
               {revPct.toFixed(1)}% kept as profit
             </span>
           </div>
         )}
       </div>
 
-      <div className="divide-y divide-[#efeff4] max-h-64 overflow-y-auto">
+      <div className="divide-y divide-[var(--rule)] max-h-64 overflow-y-auto">
         {filteredLedger.length === 0 ? (
-          <div className="px-5 py-6 text-[13px] text-[#6e6e73]">
+          <div className="px-5 py-6 text-[13px] text-[var(--faint)]">
             {ledger.length === 0
               ? "No receipts recorded yet in this session. Start the local agent on port 4020 to settle live Hedera x402 payments or load historical HCS proofs."
               : "No receipts match the selected filter."}
@@ -133,11 +139,11 @@ export function HederaLedgerPanel({
           filteredLedger.map((row) => (
             <div
               key={row.id}
-              className="px-5 py-3 flex items-start justify-between gap-4 text-[13px]"
+              className="px-5 py-3 flex items-start justify-between gap-4 text-[13px] hover:bg-[var(--surface-muted)] transition-colors"
             >
               <div className="min-w-0">
-                <div className="font-medium text-[#1d1d1f]">{row.description}</div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#6e6e73] tabular-nums">
+                <div className="font-medium text-[var(--text)]">{row.description}</div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--faint)] tabular-nums">
                   <span>{new Date(row.timestamp).toLocaleTimeString()}</span>
                   <span>·</span>
                   <span>{row.status === "SETTLED_ONCHAIN" ? "Verified on Hedera" : "Local log"}</span>
@@ -146,20 +152,16 @@ export function HederaLedgerPanel({
                       href={row.hashscanUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-[#0066cc] hover:underline"
+                      className="inline-flex items-center gap-0.5 text-[var(--text)] underline underline-offset-2"
                     >
                       Public Receipt <ArrowUpRight className="w-3 h-3" />
                     </a>
                   )}
                 </div>
               </div>
-              <div
-                className={`tabular-nums font-medium shrink-0 text-right ${
-                  row.amountHbar >= 0 ? "text-[#1e7e48]" : "text-[#1d1d1f]"
-                }`}
-              >
+              <div className="tabular-nums font-medium shrink-0 text-right text-[var(--text)]">
                 {row.amountHbar >= 0 ? `+${row.amountHbar.toFixed(4)}` : row.amountHbar.toFixed(4)}{" "}
-                <span className="text-[11px] text-[#6e6e73] font-normal">HBAR</span>
+                <span className="text-[11px] text-[var(--faint)] font-normal">HBAR</span>
               </div>
             </div>
           ))
