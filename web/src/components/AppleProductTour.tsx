@@ -4,15 +4,21 @@ import React, { useState } from "react";
 import { Lock, ShieldCheck } from "lucide-react";
 
 interface AppleProductTourProps {
+  rescueDropPct: number;
+  windowMinutes: number;
   onOpenProofs: () => void;
 }
 
-export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
+export function AppleProductTour({
+  rescueDropPct,
+  windowMinutes,
+  onOpenProofs,
+}: AppleProductTourProps) {
   const [sampleAmount, setSampleAmount] = useState<number>(10000);
   const [dropPct, setDropPct] = useState<number>(60);
 
   const rescuedAmount =
-    dropPct >= 50 ? Math.round(sampleAmount * (1 - dropPct / 100)) : sampleAmount;
+    dropPct >= rescueDropPct ? Math.round(sampleAmount * (1 - dropPct / 100)) : sampleAmount;
 
   return (
     <section className="bg-[#000000] text-[#ffffff] rounded-2xl p-6 sm:p-10 space-y-8">
@@ -23,8 +29,8 @@ export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
           </h2>
           <p className="text-[15px] text-[#a1a1a6] leading-relaxed">
             When a lending vault runs into trouble, human investors notice hours too late.
-            SentinelYield watches every 10-minute window and pulls your funds out the moment a
-            vault loses half its cash.
+            SentinelYield watches every {windowMinutes}-minute window and pulls your funds out the
+            moment a vault loses {rescueDropPct}% of its cash.
           </p>
         </div>
         <button
@@ -41,11 +47,11 @@ export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
         <div className="lg:col-span-6 grid grid-cols-1 gap-3">
           <div className="p-5 rounded-lg bg-[#161617] border border-[#2c2c2e] space-y-1">
             <div className="text-[14px] font-semibold text-[#ffffff]">
-              1. We skip overloaded vaults automatically
+              1. We skip overloaded &amp; mispriced vaults automatically
             </div>
             <p className="text-[13px] text-[#a1a1a6]">
-              If a vault is 95%–100% borrowed, there is barely any cash left to withdraw. We block
-              those right away so your money never gets trapped.
+              If a vault is over 92% borrowed or its price feed drifts over 5%, we block it right
+              away so your money never gets stuck.
             </p>
           </div>
           <div className="p-5 rounded-lg bg-[#161617] border border-[#2c2c2e] space-y-1">
@@ -59,11 +65,11 @@ export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
           </div>
           <div className="p-5 rounded-lg bg-[#161617] border border-[#2c2c2e] space-y-1">
             <div className="text-[14px] font-semibold text-[#ffffff]">
-              3. Instant exit if a drain starts
+              3. Fast 50% caution exit &amp; 100% emergency exit
             </div>
             <p className="text-[13px] text-[#a1a1a6]">
-              If a vault loses 50% or more of its cash inside 10 minutes, SentinelYield triggers an
-              automatic withdrawal before the vault hits zero.
+              A sudden 15% drop in 2 minutes triggers a 50% caution exit. A {rescueDropPct}% drop in{" "}
+              {windowMinutes} minutes exits 100% and logs proof on Hedera.
             </p>
           </div>
         </div>
@@ -94,7 +100,7 @@ export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[13px]">
                 <label htmlFor="beginner-drain-slider" className="text-[#a1a1a6]">
-                  Suppose a vault suddenly loses this much cash in 10 mins:
+                  Suppose a vault suddenly loses this much cash in {windowMinutes} mins:
                 </label>
                 <span className="font-semibold text-[#2997ff] tabular-nums">{dropPct}%</span>
               </div>
@@ -109,9 +115,9 @@ export function AppleProductTour({ onOpenProofs }: AppleProductTourProps) {
                 className="w-full accent-[#2997ff]"
               />
               <p className="text-[12px] text-[#a1a1a6]">
-                {dropPct >= 50
-                  ? `At ${dropPct}% loss, our 50% safety alarm fires and pulls your remaining funds out immediately.`
-                  : `Below 50%, the vault stays under watch without panicking on normal withdrawals.`}
+                {dropPct >= rescueDropPct
+                  ? `At ${dropPct}% loss, our ${rescueDropPct}% safety alarm fires and pulls your remaining funds out immediately.`
+                  : `Below ${rescueDropPct}%, the vault stays under close watch without panicking on normal withdrawals.`}
               </p>
             </div>
           </div>

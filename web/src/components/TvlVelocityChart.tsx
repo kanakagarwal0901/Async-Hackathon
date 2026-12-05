@@ -2,7 +2,7 @@
 
 import React from "react";
 import { AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
-import type { LivePool } from "@/types/sentinel";
+import { GUARD_LABELS, type LivePool } from "@/types/sentinel";
 
 interface TopVaultsPreviewProps {
   pools: LivePool[];
@@ -41,7 +41,7 @@ export function TvlVelocityChart({
 
   if (loading && featured.length === 0) {
     return (
-      <div className="py-10 text-center text-[14px] text-[#5c5c62]">
+      <div className="py-5 text-center text-[14px] text-[#5c5c62]">
         Checking live savings vaults across networks...
       </div>
     );
@@ -49,7 +49,7 @@ export function TvlVelocityChart({
 
   if (featured.length === 0) {
     return (
-      <div className="py-10 text-center text-[14px] text-[#5c5c62]">
+      <div className="py-5 text-center text-[14px] text-[#5c5c62]">
         No vaults loaded yet. Click Refresh Rates at the top right.
       </div>
     );
@@ -61,8 +61,22 @@ export function TvlVelocityChart({
         {featured.map((pool) => {
           const apyPct = pool.apyBps / 100;
           const fullnessPct = Math.min(100, pool.utilizationBps / 100);
-          const isRisky = pool.severity === "CRITICAL";
-          const isWarning = pool.severity === "WARNING";
+          const isRisky = pool.severity === "CRITICAL" || Boolean(pool.blacklisted);
+          const isWarning = pool.severity === "WARNING" && !isRisky;
+          const primaryGuard = pool.triggeredGuards?.[0]
+            ? GUARD_LABELS[pool.triggeredGuards[0]]
+            : null;
+          const riskBadgeText = pool.blacklisted
+            ? "Paused (Cooldown)"
+            : primaryGuard
+              ? `Blocked (${primaryGuard})`
+              : "Blocked (High Risk)";
+          const warnBadgeText =
+            pool.withdrawPct === 50
+              ? "50% Caution Guard"
+              : primaryGuard
+                ? `Watch (${primaryGuard})`
+                : "Watch Closely";
 
           return (
             <div
@@ -83,12 +97,12 @@ export function TvlVelocityChart({
                   {isRisky ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff0f2] text-[#c41e3a] text-[12px] font-medium">
                       <ShieldAlert className="w-3 h-3" />
-                      Skipped (Too Full)
+                      {riskBadgeText}
                     </span>
                   ) : isWarning ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fffbeb] text-[#92400e] text-[12px] font-medium">
                       <AlertTriangle className="w-3 h-3" />
-                      Watch Closely
+                      {warnBadgeText}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eaf7ef] text-[#1e7e48] text-[12px] font-medium">
@@ -107,9 +121,9 @@ export function TvlVelocityChart({
                     <span className="w-16 h-1.5 rounded-full bg-[#e8e8ed] overflow-hidden inline-block">
                       <span
                         className={`block h-full ${
-                          fullnessPct >= 95
+                          fullnessPct > 92
                             ? "bg-[#c41e3a]"
-                            : fullnessPct >= 80
+                            : fullnessPct >= 85
                               ? "bg-[#92400e]"
                               : "bg-[#0071e3]"
                         }`}

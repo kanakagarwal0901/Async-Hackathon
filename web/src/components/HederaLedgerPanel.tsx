@@ -38,9 +38,21 @@ export function HederaLedgerPanel({
     <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
       <div className="px-5 py-4 border-b border-[#efeff4] flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
-            Service Earnings &amp; Public Receipts (Hedera x402)
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[16px] font-semibold text-[#1d1d1f] tracking-tight">
+              Service Earnings &amp; Public Receipts (Hedera x402)
+            </h2>
+            {pnlSummary?.hcsTopicId && (
+              <a
+                href={`https://hashscan.io/testnet/topic/${pnlSummary.hcsTopicId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[#f5f5f7] text-[12px] text-[#0066cc] hover:underline"
+              >
+                Topic {pnlSummary.hcsTopicId} <ArrowUpRight className="w-3 h-3" />
+              </a>
+            )}
+          </div>
           <p className="text-[13px] text-[#5c5c62] mt-0.5 tabular-nums">
             {pnlSummary ? (
               <>
@@ -48,7 +60,7 @@ export function HederaLedgerPanel({
                 <strong className={pnlSummary.isProfitable ? "text-[#1e7e48]" : "text-[#c41e3a]"}>
                   {net >= 0 ? `+${net.toFixed(4)}` : net.toFixed(4)} HBAR
                 </strong>{" "}
-                · Fees Earned {rev.toFixed(2)} HBAR · Data Costs {cost.toFixed(2)} HBAR
+                · Fees Earned {rev.toFixed(2)} HBAR · Data Costs {cost.toFixed(4)} HBAR
               </>
             ) : (
               "Shows small service fees earned by the guardian minus its data costs, recorded on Hedera."
@@ -110,7 +122,7 @@ export function HederaLedgerPanel({
         {filteredLedger.length === 0 ? (
           <div className="px-5 py-6 text-[13px] text-[#6e6e73]">
             {ledger.length === 0
-              ? "No receipts recorded yet in this session. Start the local agent on port 4020 to settle live Hedera x402 payments."
+              ? "No receipts recorded yet in this session. Start the local agent on port 4020 to settle live Hedera x402 payments or load historical HCS proofs."
               : "No receipts match the selected filter."}
           </div>
         ) : (
@@ -123,6 +135,8 @@ export function HederaLedgerPanel({
                 <div className="font-medium text-[#1d1d1f]">{row.description}</div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#6e6e73] tabular-nums">
                   <span>{new Date(row.timestamp).toLocaleTimeString()}</span>
+                  <span>·</span>
+                  <span>{row.status === "SETTLED_ONCHAIN" ? "Verified on Hedera" : "Local log"}</span>
                   {row.hashscanUrl && (
                     <a
                       href={row.hashscanUrl}
