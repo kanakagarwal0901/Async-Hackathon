@@ -18,7 +18,7 @@ Per **ETHGlobal Agentic Markets** rules on **Use of AI Tools**:
 | `contracts/contracts/MockUSDC.sol` | Testnet 6-decimal stablecoin | Human-directed, AI-scaffolded | OpenZeppelin `ERC20` + testnet faucet |
 | `contracts/contracts/GuardedYieldPool.sol` | Share-based yield & emergency rescue pool | Human-directed, AI-scaffolded | Includes `emergencyWithdraw()` & demo drain hook |
 | `contracts/scripts/deploy-pools.ts` | Sepolia pool deployment script | Human-directed, AI-scaffolded | Deploys `MockUSDC`, `PoolA`, `PoolB` |
-| `contracts/scripts/setup-bloxchain.ts` | ParticleCS Bloxchain setup & verification | Human-directed, AI-scaffolded | Uses official `@bloxchain/contracts` + `@bloxchain/sdk` |
+| `contracts/scripts/setup-bloxchain.mts` | ParticleCS Bloxchain setup & verification | Human-directed, AI-scaffolded | Uses official `@bloxchain/contracts` + `@bloxchain/sdk` |
 | `contracts/test/GuardedYieldPool.test.ts` | Hardhat pool & rescue tests | Human-directed, AI-drafted | Verified via `npx hardhat test` |
 | `agent/src/anomalyDetector.ts` | 10-min sliding-window anomaly engine | Human-designed policy, AI-implemented | Enforces `>=50%` TVL drop & risk-adjusted APY weights |
 | `agent/src/ensService.ts` | Sepolia ENSv2 live resolver | Human-directed, AI-scaffolded | Queries `UniversalResolverV2` (`0xeEeE...EeEe`) |
