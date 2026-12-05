@@ -1,0 +1,31 @@
+{
+  "name": "sentinelyield-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autonomous yield optimizer, 50%-in-10m anomaly detector, Hedera x402 server/client & HCS logger",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "test": "tsx --test test/*.test.ts",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bloxchain/contracts": "latest",
+    "@bloxchain/sdk": "latest",
+    "@bonzofinancelabs/hak-bonzo-plugin": "latest",
+    "@hiero-ledger/sdk": "^2.71.0",
+    "@x402/core": "latest",
+    "@x402/hedera": "latest",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.1",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,205 @@
+import {
+  AccountId,
+  Client,
+  Hbar,
+  PrivateKey,
+  TopicCreateTransaction,
+  TopicMessageSubmitTransaction,
+} from "@hiero-ledger/sdk";
+
+export interface LedgerEntry {
+  id: string;
+  timestamp: string;
+  kind: "REVENUE_X402_FEE" | "COST_X402_ORACLE" | "COST_LLM_INFERENCE" | "HCS_AUDIT";
+  amountHbar: number;
+  description: string;
+  txId?: string;
+  hashscanUrl?: string;
+  status: "SETTLED_ONCHAIN" | "RECORDED_LOCAL";
+}
+
+export interface AgentProfitabilitySummary {
+  hederaAccountId: string;
+  hcsTopicId: string | null;
+  liveHbarBalance: string | null;
+  totalRevenueHbar: number;
+  totalCostHbar: number;
+  netProfitHbar: number;
+  isProfitable: boolean;
+  entries: LedgerEntry[];
+}
+
+const MIRROR_NODE_BASE = "https://testnet.mirrornode.hedera.com/api/v1";
+
+/**
+ * Hedera Testnet service handling:
+ * 1. Live Mirror Node account balance queries for 0.0.11073932
+ * 2. HCS immutable audit trail for deposits, anomalies & emergency withdrawals
+ * 3. x402 fee & cost tracking for the "Most Profitable Agent" P&L ledger
+ */
+export class HederaAgentService {
+  private accountIdStr: string;
+  private privateKeyStr: string;
+  private hcsTopicId: string | null;
+  private entries: LedgerEntry[] = [];
+
+  constructor() {
+    this.accountIdStr = process.env.HEDERA_ACCOUNT_ID || "0.0.11073932";
+    this.privateKeyStr = process.env.HEDERA_PRIVATE_KEY || "";
+    this.hcsTopicId = process.env.HEDERA_HCS_TOPIC_ID || null;
+  }
+
+  private getClient(): Client | null {
+    if (!this.privateKeyStr) return null;
+    const client = Client.forTestnet();
+    const key = this.privateKeyStr.startsWith("0x")
+      ? PrivateKey.fromStringECDSA(this.privateKeyStr)
+      : PrivateKey.fromStringDer(this.privateKeyStr);
+    client.setOperator(AccountId.fromString(this.accountIdStr), key);
+    client.setDefaultMaxTransactionFee(new Hbar(2));
+    return client;
+  }
+
+  /**
+   * Queries live HBAR balance from the public Hedera Testnet Mirror Node.
+   */
+  public async fetchLiveBalance(): Promise<string | null> {
+    try {
+      const res = await fetch(`${MIRROR_NODE_BASE}/accounts/${this.accountIdStr}`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { balance?: { balance?: number } };
+      const tinybars = data?.balance?.balance;
+      if (typeof tinybars !== "number") return null;
+      return (tinybars / 100_000_000).toFixed(4);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Ensures an HCS topic exists on Hedera Testnet when operator key is configured.
+   */
+  public async ensureHcsTopic(): Promise<string | null> {
+    if (this.hcsTopicId) return this.hcsTopicId;
+    const client = this.getClient();
+    if (!client) return null;
+
+    const tx = await new TopicCreateTransaction()
+      .setTopicMemo("SentinelYield Autonomous Pool Guard Audit Log")
+      .execute(client);
+    const receipt = await tx.getReceipt(client);
+    this.hcsTopicId = receipt.topicId ? receipt.topicId.toString() : null;
+    return this.hcsTopicId;
+  }
+
+  /**
+   * Submits an immutable JSON audit event to Hedera Consensus Service (HCS).
+   */
+  public async logAuditEvent(eventType: string, payload: Record<string, unknown>): Promise<LedgerEntry> {
+    const entryBase = {
+      id: `audit-${Date.now()}`,
+      timestamp: new Date().toISOString(),
+      kind: "HCS_AUDIT" as const,
+      amountHbar: -0.0001,
+      description: `HCS Audit: ${eventType}`,
+    };
+
+    const client = this.getClient();
+    if (!client) {
+      const localEntry: LedgerEntry = {
+        ...entryBase,
+        status: "RECORDED_LOCAL",
+      };
+      this.entries.unshift(localEntry);
+      return localEntry;
+    }
+
+    try {
+      const topicId = await this.ensureHcsTopic();
+      if (!topicId) throw new Error("Unable to initialize HCS topic");
+
+      const message = JSON.stringify({
+        app: "SentinelYield",
+        eventType,
+        timestamp: entryBase.timestamp,
+        ...payload,
+      });
+
+      const tx = await new TopicMessageSubmitTransaction({
+        topicId,
+        message,
+      }).execute(client);
+      await tx.getReceipt(client);
+      const txId = tx.transactionId.toString();
+
+      const settled: LedgerEntry = {
+        ...entryBase,
+        txId,
+        hashscanUrl: `https://hashscan.io/testnet/transaction/${txId}`,
+        status: "SETTLED_ONCHAIN",
+      };
+      this.entries.unshift(settled);
+      return settled;
+    } catch (err) {
+      const fallback: LedgerEntry = {
+        ...entryBase,
+        description: `HCS Audit (${eventType}) fallback: ${err instanceof Error ? err.message : "error"}`,
+        status: "RECORDED_LOCAL",
+      };
+      this.entries.unshift(fallback);
+      return fallback;
+    }
+  }
+
+  /**
+   * Records x402 revenue or risk-telemetry/inference cost for the live P&L ledger.
+   */
+  public recordEconomicEvent(params: {
+    kind: "REVENUE_X402_FEE" | "COST_X402_ORACLE" | "COST_LLM_INFERENCE";
+    amountHbar: number;
+    description: string;
+    txId?: string;
+  }): LedgerEntry {
+    const signedAmount =
+      params.kind === "REVENUE_X402_FEE" ? Math.abs(params.amountHbar) : -Math.abs(params.amountHbar);
+
+    const entry: LedgerEntry = {
+      id: `econ-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      kind: params.kind,
+      amountHbar: signedAmount,
+      description: params.description,
+      txId: params.txId,
+      hashscanUrl: params.txId
+        ? `https://hashscan.io/testnet/transaction/${params.txId}`
+        : undefined,
+      status: params.txId ? "SETTLED_ONCHAIN" : "RECORDED_LOCAL",
+    };
+
+    this.entries.unshift(entry);
+    return entry;
+  }
+
+  public async getProfitabilitySummary(): Promise<AgentProfitabilitySummary> {
+    const liveHbarBalance = await this.fetchLiveBalance();
+
+    let totalRevenueHbar = 0;
+    let totalCostHbar = 0;
+    for (const e of this.entries) {
+      if (e.amountHbar >= 0) totalRevenueHbar += e.amountHbar;
+      else totalCostHbar += Math.abs(e.amountHbar);
+    }
+
+    const netProfitHbar = Number((totalRevenueHbar - totalCostHbar).toFixed(4));
+    return {
+      hederaAccountId: this.accountIdStr,
+      hcsTopicId: this.hcsTopicId,
+      liveHbarBalance,
+      totalRevenueHbar: Number(totalRevenueHbar.toFixed(4)),
+      totalCostHbar: Number(totalCostHbar.toFixed(4)),
+      netProfitHbar,
+      isProfitable: netProfitHbar > 0,
+      entries: this.entries.slice(0, 50),
+    };
+  }
+}
