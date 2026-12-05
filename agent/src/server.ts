@@ -20,6 +20,7 @@ app.use(express.json());
 const PORT = Number(process.env.PORT || 4020);
 const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
+const X402_PRICE_TINYBAR = (process.env.X402_PRICE_TINYBAR || "25000000").trim(); // 0.25 HBAR default
 
 const detector = new PoolAnomalyDetector();
 const hedera = new HederaAgentService();
@@ -416,7 +417,7 @@ app.post("/api/x402/protect", async (req, res) => {
   const resourceUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
 
   if (!paymentHeader) {
-    const paymentRequired = x402Engine.getPaymentRequiredResponse(resourceUrl, "1000000");
+    const paymentRequired = x402Engine.getPaymentRequiredResponse(resourceUrl, X402_PRICE_TINYBAR);
     res.status(402).json(paymentRequired);
     return;
   }
@@ -431,20 +432,21 @@ app.post("/api/x402/protect", async (req, res) => {
   let txId: string;
   const settlementMode = "ONCHAIN_X402";
   try {
-    const settled = await x402Engine.verifyAndSettleHeader(paymentHeader, "1000000");
+    const settled = await x402Engine.verifyAndSettleHeader(paymentHeader, X402_PRICE_TINYBAR);
     txId = settled.transactionId;
   } catch (err) {
     res.status(402).json({
-      ...x402Engine.getPaymentRequiredResponse(resourceUrl, "1000000"),
+      ...x402Engine.getPaymentRequiredResponse(resourceUrl, X402_PRICE_TINYBAR),
       error: err instanceof Error ? err.message : "x402 verification failed",
     });
     return;
   }
 
+  const settledHbar = Number(X402_PRICE_TINYBAR) / 100_000_000;
   const rev = hedera.recordEconomicEvent({
     kind: "REVENUE_X402_FEE",
-    amountHbar: 0.25,
-    description: `x402 live risk assessment fee settled (${settlementMode})`,
+    amountHbar: settledHbar,
+    description: `x402 live risk assessment settled (${settledHbar} HBAR on Hedera)`,
     txId,
   });
   const cost = hedera.recordEconomicEvent({
@@ -516,7 +518,33 @@ app.get("/api/hedera/pnl", async (_req, res) => {
   res.json(summary);
 });
 
+async function syncPolicyFromEns() {
+  const ensName = (process.env.AGENT_ENS_NAME || "").trim();
+  if (!ensName) return;
+  try {
+    const resolved = await resolveAgentEnsOnSepolia(ensName, SEPOLIA_RPC_URL);
+    if (resolved.resolvedLive) {
+      const updates: { maxTvlDropPct?: number; windowMs?: number } = {};
+      if (resolved.records.maxTvlDropPct && resolved.records.maxTvlDropPct > 0) {
+        updates.maxTvlDropPct = resolved.records.maxTvlDropPct;
+      }
+      if (resolved.records.windowSec && resolved.records.windowSec > 0) {
+        updates.windowMs = resolved.records.windowSec * 1000;
+      }
+      if (Object.keys(updates).length > 0) {
+        detector.updatePolicy(updates);
+        monitor.pushEvent({
+          type: "SCAN",
+          message: `Synced ENSv2 policy from ${resolved.ensName}: maxTvlDrop=${detector.getPolicy().maxTvlDropPct}%, window=${Math.round(detector.getPolicy().windowMs / 1000)}s`,
+        });
+      }
+    }
+  } catch {
+    // non-fatal on startup
+  }
+}
+
 app.listen(PORT, () => {
   console.log(`SentinelYield agent running on http://localhost:${PORT}`);
-  monitor.start(25_000);
+  void syncPolicyFromEns().finally(() => monitor.start(25_000));
 });

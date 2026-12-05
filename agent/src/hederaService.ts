@@ -183,12 +183,57 @@ export class HederaAgentService {
     return entry;
   }
 
+  public async fetchHistoricalTopicAudits(): Promise<LedgerEntry[]> {
+    if (!this.hcsTopicId) return [];
+    try {
+      const res = await fetch(
+        `${MIRROR_NODE_BASE}/topics/${this.hcsTopicId}/messages?limit=8&order=desc`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        messages?: Array<{
+          consensus_timestamp: string;
+          message: string;
+          sequence_number: number;
+          payer_account_id: string;
+        }>;
+      };
+      return (data.messages ?? []).map((m) => {
+        let eventType = `HCS #${m.sequence_number}`;
+        try {
+          const decoded = JSON.parse(Buffer.from(m.message, "base64").toString("utf8")) as {
+            eventType?: string;
+          };
+          if (decoded.eventType) eventType = decoded.eventType;
+        } catch {
+          // non-JSON memo
+        }
+        return {
+          id: `hcs-seq-${m.sequence_number}`,
+          timestamp: new Date(Number(m.consensus_timestamp.split(".")[0]) * 1000).toISOString(),
+          kind: "HCS_AUDIT",
+          amountHbar: -0.0001,
+          description: `HCS Audit (#${m.sequence_number}): ${eventType}`,
+          txId: m.consensus_timestamp,
+          hashscanUrl: `https://hashscan.io/testnet/topic/${this.hcsTopicId}`,
+          status: "SETTLED_ONCHAIN",
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
   public async getProfitabilitySummary(): Promise<AgentProfitabilitySummary> {
     const liveHbarBalance = await this.fetchLiveBalance();
 
+    const entries =
+      this.entries.length > 0 ? this.entries : await this.fetchHistoricalTopicAudits();
+
     let totalRevenueHbar = 0;
     let totalCostHbar = 0;
-    for (const e of this.entries) {
+    for (const e of entries) {
       if (e.amountHbar >= 0) totalRevenueHbar += e.amountHbar;
       else totalCostHbar += Math.abs(e.amountHbar);
     }
@@ -202,7 +247,7 @@ export class HederaAgentService {
       totalCostHbar: Number(totalCostHbar.toFixed(4)),
       netProfitHbar,
       isProfitable: netProfitHbar > 0,
-      entries: this.entries.slice(0, 50),
+      entries: entries.slice(0, 50),
     };
   }
 }
