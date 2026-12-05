@@ -6,37 +6,72 @@
 
 ## Overview
 
-DeFi lending and liquidity pools continue to suffer hundreds of millions of dollars in losses from oracle manipulation, cross-chain collateral contagion, precision/rounding bugs, and admin/multisig compromises. Depositors either chase yield manually or risk losing principal during multi-minute exploits and bank-run liquidity crunches.
+DeFi lending and liquidity pools continue to lose hundreds of millions of dollars from oracle glitches, cross-chain collateral contagion, precision bugs, and admin/multisig compromises. Depositors either manage positions manually or take bad-debt haircuts during multi-minute drains and bank runs.
 
-**SentinelYield** is an autonomous AI yield-and-defense agent where users deposit capital once and let the agent:
-1. **Allocate across multiple lending/yield pools** to maximize risk-adjusted returns.
-2. **Continuously monitor pool health** (TVL velocity, utilization spikes, oracle divergence).
-3. **Automatically execute an emergency withdrawal** if an abnormality is detected (e.g., pool liquidity drops `>= 50%` within 10 minutes), rescuing remaining available liquidity before it is drained.
-4. **Operate strictly inside on-chain guardrails** via **ParticleCS Bloxchain Protocol** (preventing rogue or hallucinated agent transactions on-chain).
-5. **Maintain verifiable identity, risk policies & discoverability** via **ENSv2** on Ethereum Sepolia (ENSIP-25 / ENSIP-26 / Enhanced Access Control).
-6. **Settle fees, pay for risk telemetry, and log immutable rescue proofs** via **Hedera (`x402` + HCS + Hedera Agent Kit)** while maintaining positive net P&L (*Most Profitable Agent*).
-
----
-
-## Hackathon Compliance & Transparency
-
-- **Classic Track Declaration:** All project-specific code, specifications, contracts, and UI in this repository were initiated after the ETHGlobal Agentic Markets kickoff (`Dec 3, 2026 17:00 UTC`).
-- **AI Tool Disclosure:** See [`AI_ATTRIBUTION.md`](./AI_ATTRIBUTION.md) for a complete, file-level log of AI-assisted development.
-- **Specifications & Prompts:** See [`/specs`](./specs/) for all planning and spec-driven development artifacts.
-- **Partner Feedback:** Partner feedback notes and submission links will be documented prior to submission.
+**SentinelYield** is an autonomous AI yield-and-defense agent where a user deposits funds once and lets the agent:
+1. **Allocate across multiple lending/yield pools** for optimal risk-adjusted APY.
+2. **Monitor pool liquidity in real time** over a 10-minute sliding window.
+3. **Automatically call `emergencyWithdraw()`** if pool TVL drops `>= 50%` within 10 minutes (or utilization spikes `>= 95%`), rescuing remaining available liquidity before it is drained.
+4. **Enforce on-chain execution guardrails** via **ParticleCS Bloxchain Protocol** (`@bloxchain/contracts` & `@bloxchain/sdk` on Sepolia `11155111`) — allowing `deposit()`/`withdraw()`/`emergencyWithdraw()` only on whitelisted pools and rejecting unauthorized transfers on-chain.
+5. **Resolve agent identity & risk policies live** via **ENSv2** (`UniversalResolverV2` `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe` on Sepolia) with zero hard-coded addresses.
+6. **Settle `x402` protection fees, track Agent P&L (`Most Profitable Agent`), read Bonzo Finance Testnet reserves, and log immutable HCS rescue proofs** on **Hedera Testnet** (`0.0.11073932`).
 
 ---
 
-## Repository Structure (Planned)
+## Repository Structure
 
 ```text
 Async Hackathon/
 ├── specs/                  # Spec-driven design, compliance checklists & architecture
-├── contracts/              # Testnet yield/lending pools & Bloxchain guardrail config (Sepolia)
-├── agent/                  # Autonomous yield allocator, anomaly watcher & x402/Hedera service
-├── web/                    # Live Next.js dashboard (ENSv2 resolution, P&L, pool monitor, rescue demo)
+├── contracts/              # Hardhat contracts (MockUSDC, GuardedYieldPool) + Bloxchain setup
+├── agent/                  # Express/TypeScript agent, 10m anomaly engine, x402 & HCS service
+├── web/                    # Next.js 15 live operational console & Sepolia/Hedera API routes
 ├── AI_ATTRIBUTION.md       # Transparent log of human direction vs. AI assistance
-└── README.md               # Project overview, setup, live links & explorer tx proofs
+└── README.md               # Project overview, setup & explorer links
 ```
 
-*(Setup instructions, deployed contract addresses, HashScan/Sepolia explorer links, and live demo URL will be added as each module is built and deployed.)*
+---
+
+## Setup & Verification
+
+### 1. Contracts (`/contracts`)
+```bash
+cd contracts
+npm install
+cp .env.example .env        # Add SEPOLIA_PRIVATE_KEY for 0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400
+npx hardhat test            # Compiles Solidity & runs GuardedYieldPool unit tests
+npx tsc --noEmit
+```
+
+Deploy pools & configure official ParticleCS Bloxchain Governed Account on Sepolia:
+```bash
+npm run deploy:sepolia      # Copy MOCK_USDC_ADDRESS, YIELD_POOL_A_ADDRESS, YIELD_POOL_B_ADDRESS to .env
+npm run setup:bloxchain     # Mints BasicAccount via official BasicFactory, whitelists pools, runs 1 allowed + 1 rejected tx
+```
+
+### 2. Autonomous Agent (`/agent`)
+```bash
+cd agent
+npm install
+cp .env.example .env        # Add HEDERA_PRIVATE_KEY (for 0.0.11073932) & deployed Sepolia addresses
+npm test                    # Runs PoolAnomalyDetector 50%-in-10m unit tests
+npm run build               # TypeScript check
+npm run dev                 # Starts API + x402 server on http://localhost:4020
+```
+
+### 3. Live Web Console (`/web`)
+```bash
+cd web
+npm install
+cp .env.local.example .env.local
+npm run build
+npm run dev                 # Opens http://localhost:3000
+```
+
+---
+
+## Hackathon Compliance & Partner Links
+- **Classic Track:** All specs, contracts, agent code, and UI were written from scratch after hackathon kickoff (`Dec 3, 2026`).
+- **AI Transparency:** Full breakdown in [`AI_ATTRIBUTION.md`](./AI_ATTRIBUTION.md); planning artifacts in [`/specs`](./specs/).
+- **Sepolia Deployer:** `0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`
+- **Hedera Testnet Wallet:** `0.0.11073932`
