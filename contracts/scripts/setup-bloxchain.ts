@@ -39,7 +39,10 @@ dotenv.config();
 async function main() {
   const rpcUrl =
     process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-  const privateKey = process.env.SEPOLIA_PRIVATE_KEY as `0x${string}` | undefined;
+  const rawPrivateKey = (process.env.SEPOLIA_PRIVATE_KEY || "").trim();
+  const privateKey = (
+    rawPrivateKey ? (rawPrivateKey.startsWith("0x") ? rawPrivateKey : `0x${rawPrivateKey}`) : ""
+  ) as `0x${string}`;
   const poolA = process.env.YIELD_POOL_A_ADDRESS as Address | undefined;
   const poolB = process.env.YIELD_POOL_B_ADDRESS as Address | undefined;
   const mockUsdc = process.env.MOCK_USDC_ADDRESS as Address | undefined;

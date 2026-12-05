@@ -2,6 +2,11 @@ import { ethers } from "hardhat";
 
 async function main() {
   const [deployer] = await ethers.getSigners();
+  if (!deployer) {
+    throw new Error(
+      "No Sepolia signer configured. Open contracts/.env and set SEPOLIA_PRIVATE_KEY for 0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400."
+    );
+  }
   console.log("Deploying contracts with account:", deployer.address);
 
   const MockUSDC = await ethers.getContractFactory("MockUSDC");

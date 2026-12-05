@@ -6,7 +6,8 @@ dotenv.config();
 
 const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
-const SEPOLIA_PRIVATE_KEY = process.env.SEPOLIA_PRIVATE_KEY || "";
+const rawKey = (process.env.SEPOLIA_PRIVATE_KEY || "").trim();
+const SEPOLIA_PRIVATE_KEY = rawKey ? (rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`) : "";
 
 const config: HardhatUserConfig = {
   solidity: {
