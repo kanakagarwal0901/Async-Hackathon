@@ -80,9 +80,9 @@ function evaluatePoolHealth(
     severity = "CRITICAL";
     reasons.push(pool.isFrozen ? "Reserve frozen on-chain" : "Reserve inactive on-chain");
   }
-  if (pool.utilizationBps >= 9500) {
+  if (pool.utilizationBps > 9200) {
     severity = "CRITICAL";
-    reasons.push(`Utilization spike ${(pool.utilizationBps / 100).toFixed(1)}% >= 95.0%`);
+    reasons.push(`Guard 4 Liquidity Crunch: utilization ${(pool.utilizationBps / 100).toFixed(1)}% > 92.0%`);
   } else if (pool.utilizationBps >= 8500) {
     severity = "WARNING";
     reasons.push(`Elevated utilization ${(pool.utilizationBps / 100).toFixed(1)}%`);

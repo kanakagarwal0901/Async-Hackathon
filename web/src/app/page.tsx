@@ -64,6 +64,9 @@ interface LivePool {
   utilizationBps: number;
   apyBps: number;
   severity: "SAFE" | "WARNING" | "CRITICAL";
+  withdrawPct?: 0 | 50 | 100;
+  blacklisted?: boolean;
+  triggeredGuards?: string[];
   riskAdjustedScore: number;
   reason: string;
   peakTvlInWindow?: number;
@@ -195,6 +198,9 @@ export default function SentinelYieldConsole() {
       ? (agentData.evaluations as Array<{
           poolId: string;
           severity: "SAFE" | "WARNING" | "CRITICAL";
+          withdrawPct?: 0 | 50 | 100;
+          blacklisted?: boolean;
+          triggeredGuards?: string[];
           reason: string;
           peakTvlInWindow: number;
           tvlDropPct: number;
@@ -237,6 +243,9 @@ export default function SentinelYieldConsole() {
           utilizationBps: Number(raw.utilizationBps ?? 0),
           apyBps: Number(raw.apyBps ?? 0),
           severity: ev?.severity ?? "SAFE",
+          withdrawPct: ev?.withdrawPct ?? 0,
+          blacklisted: Boolean(ev?.blacklisted),
+          triggeredGuards: ev?.triggeredGuards ?? [],
           riskAdjustedScore: ev?.riskAdjustedScore ?? 0,
           reason: ev?.reason ?? "Healthy liquidity & utilization",
           peakTvlInWindow: ev?.peakTvlInWindow,
@@ -951,7 +960,7 @@ export default function SentinelYieldConsole() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Continuously watches every pool holding your live on-chain stake for ≥50% TVL drops (10m window), ≥95% utilization spikes, or reserve freezes — triggering real Pool.withdraw().
+                  5-Tier Real-Time Defense: Tier 1 (≥15%/2m partial), Tier 2 (≥30%/10m + blacklist), Tier 3 (≥50%/10m + HCS), Guard 4 (&gt;92% util / &gt;35% cash 5m), Guard 5 (&gt;5% oracle deviation).
                 </p>
               </div>
               <span
@@ -1048,8 +1057,8 @@ export default function SentinelYieldConsole() {
               </div>
             )}
 
-            <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-              <span>Policy: Max TVL Drop ≥50% (10m) | Max Util ≥95%</span>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
+              <span>5-Tier Guards: 15%/2m | 30%/10m+BL | 50%/10m+HCS | &gt;92% Util / &gt;35% Cash 5m | &gt;5% Oracle</span>
               <span>
                 Last RPC sync:{" "}
                 {lastUpdatedMs ? new Date(lastUpdatedMs).toLocaleTimeString() : "pending..."}
@@ -1154,6 +1163,11 @@ export default function SentinelYieldConsole() {
                               STAKED
                             </span>
                           )}
+                          {pool.blacklisted && (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">
+                              BLACKLISTED
+                            </span>
+                          )}
                         </div>
                         <div className="font-mono text-[11px] text-slate-500">
                           {pool.protocol} • {pool.tokenAddress.slice(0, 6)}...
@@ -1167,7 +1181,7 @@ export default function SentinelYieldConsole() {
                       <td className="px-4 py-3 text-right font-mono tabular-nums">
                         <span
                           className={
-                            pool.utilizationBps >= 9500
+                            pool.utilizationBps > 9200
                               ? "font-semibold text-rose-600"
                               : pool.utilizationBps >= 8000
                                 ? "text-amber-600"

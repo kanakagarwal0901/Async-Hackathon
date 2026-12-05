@@ -21,10 +21,7 @@ const PORT = Number(process.env.PORT || 4020);
 const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
 
-const detector = new PoolAnomalyDetector({
-  maxTvlDropPct: 50,
-  windowMs: 10 * 60 * 1000,
-});
+const detector = new PoolAnomalyDetector();
 const hedera = new HederaAgentService();
 const x402Engine = new HederaX402Engine();
 const bloxchain = new BloxchainPoolExecutor();

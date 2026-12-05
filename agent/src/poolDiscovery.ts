@@ -42,6 +42,11 @@ export const hederaTestnetChain = defineChain({
 const AAVE_PROVIDER_ABI = parseAbi([
   "function getPool() view returns (address)",
   "function getPoolDataProvider() view returns (address)",
+  "function getPriceOracle() view returns (address)",
+]);
+
+const AAVE_ORACLE_ABI = parseAbi([
+  "function getAssetsPrices(address[] assets) view returns (uint256[])",
 ]);
 
 const AAVE_DATA_PROVIDER_ABI = parseAbi([
@@ -113,7 +118,7 @@ async function discoverAaveV3Sepolia(
     transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
   });
 
-  const [poolAddress, dataProviderAddress] = await Promise.all([
+  const [poolAddress, dataProviderAddress, oracleAddress, blockNumberRaw] = await Promise.all([
     client.readContract({
       address: PROTOCOL_REGISTRIES.aaveV3Sepolia.addressesProvider,
       abi: AAVE_PROVIDER_ABI,
@@ -124,6 +129,12 @@ async function discoverAaveV3Sepolia(
       abi: AAVE_PROVIDER_ABI,
       functionName: "getPoolDataProvider",
     }),
+    client.readContract({
+      address: PROTOCOL_REGISTRIES.aaveV3Sepolia.addressesProvider,
+      abi: AAVE_PROVIDER_ABI,
+      functionName: "getPriceOracle",
+    }),
+    client.getBlockNumber(),
   ]);
 
   const reserves = await client.readContract({
@@ -132,9 +143,19 @@ async function discoverAaveV3Sepolia(
     functionName: "getAllReservesTokens",
   });
 
+  const oraclePricesRaw = await client
+    .readContract({
+      address: oracleAddress,
+      abi: AAVE_ORACLE_ABI,
+      functionName: "getAssetsPrices",
+      args: [reserves.map((r) => r.tokenAddress)],
+    })
+    .catch(() => [] as bigint[]);
+
   const now = Date.now();
+  const blockNumber = Number(blockNumberRaw);
   const pools = await Promise.all(
-    reserves.map(async (reserve): Promise<PoolSnapshot> => {
+    reserves.map(async (reserve, idx): Promise<PoolSnapshot> => {
       const [cfg, data, tokenAddrs] = await Promise.all([
         client.readContract({
           address: dataProviderAddress,
@@ -188,6 +209,12 @@ async function discoverAaveV3Sepolia(
       const availableLiquidity = Number(formatUnits(cashRaw, decimals));
       const totalAssets = Number(formatUnits(totalSupplyRaw, decimals));
       const userStaked = Number(formatUnits(userATokenBal, decimals));
+      const rawOracle = oraclePricesRaw[idx];
+      const oraclePriceUsd =
+        typeof rawOracle === "bigint" && rawOracle > 0n
+          ? Number(formatUnits(rawOracle, 8))
+          : undefined;
+      const sharePrice = Number(formatUnits(data[9], 27));
 
       return {
         poolId: `aave-v3-sepolia-${reserve.symbol.toLowerCase()}`,
@@ -205,10 +232,13 @@ async function discoverAaveV3Sepolia(
         stakerAddress: agentAddress,
         userStaked,
         timestampMs: now,
+        blockNumber,
         availableLiquidity,
         totalAssets,
         utilizationBps,
         apyBps,
+        oraclePriceUsd,
+        sharePrice,
       };
     })
   );

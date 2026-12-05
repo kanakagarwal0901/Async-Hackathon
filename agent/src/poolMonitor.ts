@@ -137,20 +137,29 @@ export class PoolMonitorService {
             type: "ANOMALY_ALERT",
             poolId: stakedPool.poolId,
             poolName: stakedPool.poolName,
-            message: `Staked pool ${stakedPool.poolName} triggered anomaly guard: ${ev.reason}`,
+            message: `[${ev.triggeredGuards.join(", ")}] Staked pool ${stakedPool.poolName}: ${ev.reason}`,
           });
+
+          const targetWithdrawPct: 50 | 100 = ev.withdrawPct === 50 ? 50 : 100;
+          let withdrewOnChain = false;
 
           if (this.staker.isConfigured() && discovery.callerAddress) {
             const exitRes = await this.staker.rescueDelegatedCallerPosition(
               stakedPool,
               discovery.callerAddress as Address,
-              `Auto emergency exit (${ev.reason})`
+              `Auto emergency exit [${ev.triggeredGuards.join("+")}]`,
+              targetWithdrawPct
             );
             autoExits.push(exitRes);
             if (exitRes.withdrew) {
+              withdrewOnChain = true;
               const audit = await this.hedera.logAuditEvent("AUTO_EMERGENCY_WITHDRAW", {
                 poolId: stakedPool.poolId,
                 poolName: stakedPool.poolName,
+                triggeredGuards: ev.triggeredGuards,
+                withdrawPct: targetWithdrawPct,
+                blacklisted: ev.blacklisted,
+                hcsAlertLevel: ev.hcsAlertLevel,
                 reason: ev.reason,
                 amountWithdrawn: exitRes.amountWithdrawn,
                 withdrawTxHash: exitRes.withdrawTxHash,
@@ -166,6 +175,25 @@ export class PoolMonitorService {
                 hcsHashscanUrl: audit.hashscanUrl,
               });
             }
+          }
+
+          if (!withdrewOnChain && ev.hcsAlertLevel === "CRITICAL") {
+            const critAudit = await this.hedera.logAuditEvent("CRITICAL_POOL_ANOMALY_ALERT", {
+              poolId: stakedPool.poolId,
+              poolName: stakedPool.poolName,
+              triggeredGuards: ev.triggeredGuards,
+              withdrawPct: targetWithdrawPct,
+              blacklisted: ev.blacklisted,
+              reason: ev.reason,
+            });
+            this.pushEvent({
+              type: "ANOMALY_ALERT",
+              poolId: stakedPool.poolId,
+              poolName: stakedPool.poolName,
+              message: `HCS Critical Alert logged for ${stakedPool.poolName} (withdraw ${targetWithdrawPct}%)`,
+              hcsSequenceNumber: critAudit.txId,
+              hcsHashscanUrl: critAudit.hashscanUrl,
+            });
           }
         }
       }
@@ -236,6 +264,7 @@ export class PoolMonitorService {
         scanCount: this.scanCount,
         lastScanAtMs: this.lastScanAtMs,
         stakedCount: stakedPools.length,
+        blacklistedPools: this.detector.getBlacklistedPools(),
         events: this.events,
       },
     };

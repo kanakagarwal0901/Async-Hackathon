@@ -225,11 +225,12 @@ export class RealPoolStaker {
   }
 
   /**
-   * Executes a real on-chain withdraw() on Aave V3 Sepolia to exit a staked position.
+   * Executes a real on-chain withdraw() on Aave V3 Sepolia to exit a staked position (partial 50% or full 100%).
    */
   public async withdrawFromPoolOnChain(
     pool: PoolSnapshot,
-    reason = "Monitor-triggered exit"
+    reason = "Monitor-triggered exit",
+    withdrawPct: 50 | 100 = 100
   ): Promise<WithdrawExecutionResult> {
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       return {
@@ -264,12 +265,18 @@ export class RealPoolStaker {
       };
     }
 
-    const amountHuman = Number(formatUnits(stakedBalRaw, decimals));
+    const rawTarget =
+      withdrawPct >= 100 ? maxUint256 : (stakedBalRaw * BigInt(withdrawPct)) / 100n;
+    const expectedHuman =
+      withdrawPct >= 100
+        ? Number(formatUnits(stakedBalRaw, decimals))
+        : Number(formatUnits(rawTarget, decimals));
+
     const withdrawTxHash = await walletClient.writeContract({
       address: pool.address as Address,
       abi: AAVE_POOL_ABI,
       functionName: "withdraw",
-      args: [pool.tokenAddress as Address, maxUint256, account.address],
+      args: [pool.tokenAddress as Address, rawTarget, account.address],
       account,
       chain: sepolia,
     });
@@ -281,10 +288,10 @@ export class RealPoolStaker {
       poolId: pool.poolId,
       poolName: pool.poolName,
       symbol: pool.symbol ?? "",
-      amountWithdrawn: amountHuman,
+      amountWithdrawn: expectedHuman,
       withdrawTxHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
-      detail: `${reason}: Withdrew ${amountHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
+      detail: `${reason} (${withdrawPct}%): Withdrew ${expectedHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
     };
   }
 
@@ -512,7 +519,8 @@ export class RealPoolStaker {
   public async rescueDelegatedCallerPosition(
     pool: PoolSnapshot,
     callerAddress: Address,
-    reason = "Monitor-triggered emergency exit"
+    reason = "Monitor-triggered emergency exit",
+    withdrawPct: 50 | 100 = 100
   ): Promise<WithdrawExecutionResult> {
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       return {
@@ -527,7 +535,7 @@ export class RealPoolStaker {
     }
     const { account, publicClient, walletClient } = this.getSigner();
     if (callerAddress.toLowerCase() === account.address.toLowerCase()) {
-      return this.withdrawFromPoolOnChain(pool, reason);
+      return this.withdrawFromPoolOnChain(pool, reason, withdrawPct);
     }
 
     const decimals = pool.decimals ?? 18;
@@ -547,7 +555,8 @@ export class RealPoolStaker {
       }),
     ]);
 
-    if (bal === 0n || allowance < bal) {
+    const pullAmount = withdrawPct >= 100 ? bal : (bal * BigInt(withdrawPct)) / 100n;
+    if (bal === 0n || pullAmount === 0n || allowance < pullAmount) {
       return {
         onChain: true,
         withdrew: false,
@@ -566,18 +575,22 @@ export class RealPoolStaker {
       address: aToken,
       abi: ERC20_ABI,
       functionName: "transferFrom",
-      args: [callerAddress, account.address, bal],
+      args: [callerAddress, account.address, pullAmount],
       account,
       chain: sepolia,
     });
     await publicClient.waitForTransactionReceipt({ hash: transferTx });
 
-    const amountHuman = Number(formatUnits(bal, decimals));
+    const amountHuman = Number(formatUnits(pullAmount, decimals));
     const withdrawTxHash = await walletClient.writeContract({
       address: pool.address as Address,
       abi: AAVE_POOL_ABI,
       functionName: "withdraw",
-      args: [pool.tokenAddress as Address, maxUint256, callerAddress],
+      args: [
+        pool.tokenAddress as Address,
+        withdrawPct >= 100 ? maxUint256 : pullAmount,
+        callerAddress,
+      ],
       account,
       chain: sepolia,
     });
@@ -592,7 +605,7 @@ export class RealPoolStaker {
       amountWithdrawn: amountHuman,
       withdrawTxHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
-      detail: `${reason}: Autonomously rescued ${amountHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} directly back to caller ${callerAddress}.`,
+      detail: `${reason} (${withdrawPct}%): Autonomously rescued ${amountHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} directly back to caller ${callerAddress}.`,
     };
   }
 }
