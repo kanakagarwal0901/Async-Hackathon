@@ -26,6 +26,33 @@ import type {
   WorkspaceTab,
 } from "@/types/sentinel";
 
+interface Eip1193Provider {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
+}
+
+function getEthereumProvider(): Eip1193Provider | null {
+  if (typeof window === "undefined") return null;
+  const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum;
+  return eth ?? null;
+}
+
+async function waitForEvmReceipt(eth: Eip1193Provider, txHash: string): Promise<void> {
+  for (let i = 0; i < 60; i++) {
+    const receipt = (await eth.request({
+      method: "eth_getTransactionReceipt",
+      params: [txHash],
+    })) as { status?: string } | null;
+    if (receipt) {
+      if (receipt.status === "0x0") {
+        throw new Error(`Transaction failed on-chain: ${txHash}`);
+      }
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`Timed out waiting for confirmation of ${txHash}`);
+}
+
 const AGENT_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
 const QUICK_AMOUNTS = ["100", "250", "500", "1000"];
 
@@ -47,16 +74,18 @@ export default function SentinelYieldConsole() {
   const [agentOnline, setAgentOnline] = useState<boolean>(false);
 
   const [hederaAccount, setHederaAccount] = useState<string>(
-    process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID || "0.0.11073932"
+    process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID || ""
   );
   const [hederaBalance, setHederaBalance] = useState<string | null>(null);
+  const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
   const [sepoliaAccount, setSepoliaAccount] = useState<string>(
-    process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT || "0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400"
+    process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT || ""
   );
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
   const [bloxchainAccount, setBloxchainAccount] = useState<string>(
-    process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || "0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11"
+    process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || ""
   );
+  const [enableAutoExitGuard, setEnableAutoExitGuard] = useState<boolean>(true);
 
   const [protocolFilter, setProtocolFilter] = useState<string>("ALL");
   const [healthFilter, setHealthFilter] = useState<"ALL" | "SAFE" | "CRITICAL">("ALL");
@@ -89,9 +118,10 @@ export default function SentinelYieldConsole() {
   const applyAgentState = useCallback((agentData: Record<string, unknown>) => {
     const discovery = agentData.discovery as {
       discoveredAtMs?: number;
+      callerAddress?: string | null;
       agentSepoliaAddress?: string | null;
       agentSepoliaEthBalance?: string | null;
-      agentHederaAccountId?: string;
+      agentHederaAccountId?: string | null;
       agentHederaHbarBalance?: string | null;
       pools?: Array<Record<string, unknown>>;
     };
@@ -99,6 +129,9 @@ export default function SentinelYieldConsole() {
       ? (agentData.evaluations as Array<{
           poolId: string;
           severity: "SAFE" | "WARNING" | "CRITICAL";
+          withdrawPct?: 0 | 50 | 100;
+          blacklisted?: boolean;
+          triggeredGuards?: string[];
           reason: string;
           peakTvlInWindow: number;
           tvlDropPct: number;
@@ -111,7 +144,8 @@ export default function SentinelYieldConsole() {
     if (discovery?.agentHederaHbarBalance !== undefined) {
       setHederaBalance(discovery.agentHederaHbarBalance);
     }
-    if (discovery?.agentSepoliaAddress) setSepoliaAccount(discovery.agentSepoliaAddress);
+    const resolvedSepoliaAddr = discovery?.callerAddress || discovery?.agentSepoliaAddress;
+    if (resolvedSepoliaAddr) setSepoliaAccount(resolvedSepoliaAddr);
     if (discovery?.agentSepoliaEthBalance !== undefined) {
       setSepoliaBalance(discovery.agentSepoliaEthBalance);
     }
@@ -140,6 +174,9 @@ export default function SentinelYieldConsole() {
           utilizationBps: Number(raw.utilizationBps ?? 0),
           apyBps: Number(raw.apyBps ?? 0),
           severity: ev?.severity ?? "SAFE",
+          withdrawPct: ev?.withdrawPct ?? 0,
+          blacklisted: Boolean(ev?.blacklisted),
+          triggeredGuards: ev?.triggeredGuards ?? [],
           riskAdjustedScore: ev?.riskAdjustedScore ?? 0,
           reason: ev?.reason ?? "Healthy liquidity & utilization",
           peakTvlInWindow: ev?.peakTvlInWindow,
@@ -157,16 +194,27 @@ export default function SentinelYieldConsole() {
     if (Array.isArray(mon?.events)) setMonitorEvents(mon.events);
   }, []);
 
+  const activeCaller = connectedWallet || (sepoliaAccount ? sepoliaAccount : "");
+
   const syncLivePools = useCallback(
-    async (forceAgentScan = false) => {
+    async (forceAgentScan = false, callerOverride?: string) => {
+      const targetCaller = callerOverride ?? activeCaller;
+      const callerQuery = targetCaller ? `&caller=${encodeURIComponent(targetCaller)}` : "";
+      const liveQuery = targetCaller ? `?caller=${encodeURIComponent(targetCaller)}` : "";
+
       try {
         const agentEndpoint = forceAgentScan
           ? `${AGENT_URL}/api/monitor/scan`
-          : `${AGENT_URL}/api/pools/discover?fresh=1`;
+          : `${AGENT_URL}/api/pools/discover?fresh=1${callerQuery}`;
         const agentRes = await fetch(agentEndpoint, {
           method: forceAgentScan ? "POST" : "GET",
           headers: forceAgentScan ? { "Content-Type": "application/json" } : undefined,
-          body: forceAgentScan ? JSON.stringify({ reason: "User triggered live scan" }) : undefined,
+          body: forceAgentScan
+            ? JSON.stringify({
+                reason: "User triggered live scan",
+                callerAddress: targetCaller || undefined,
+              })
+            : undefined,
         });
         if (agentRes.ok) {
           const agentJson = (await agentRes.json()) as Record<string, unknown>;
@@ -180,7 +228,7 @@ export default function SentinelYieldConsole() {
       }
 
       try {
-        const res = await fetch("/api/network/live", { cache: "no-store" });
+        const res = await fetch(`/api/network/live${liveQuery}`, { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         if (data.hederaAccount) setHederaAccount(data.hederaAccount);
@@ -194,8 +242,48 @@ export default function SentinelYieldConsole() {
         setLoadingPools(false);
       }
     },
-    [applyAgentState]
+    [applyAgentState, activeCaller]
   );
+
+  const connectBrowserWallet = async () => {
+    const eth = getEthereumProvider();
+    if (!eth) {
+      setActionBanner({
+        tone: "info",
+        title: "No Browser Wallet Found",
+        detail:
+          "Install MetaMask (or another browser wallet) to invest directly from your own address. You can still browse all live rates right now.",
+      });
+      return;
+    }
+    try {
+      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
+      if (!accounts || accounts.length === 0) return;
+      try {
+        await eth.request({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: "0xaa36a7" }],
+        });
+      } catch {
+        // user kept current chain
+      }
+      const selected = accounts[0];
+      setConnectedWallet(selected);
+      setSepoliaAccount(selected);
+      setActionBanner({
+        tone: "success",
+        title: `Wallet Connected (${selected.slice(0, 6)}...${selected.slice(-4)})`,
+        detail: "Deposits and withdrawals will now sign cleanly from your own wallet.",
+      });
+      await syncLivePools(false, selected);
+    } catch (err) {
+      setActionBanner({
+        tone: "error",
+        title: "Wallet Connection Cancelled",
+        detail: err instanceof Error ? err.message : "Could not connect wallet.",
+      });
+    }
+  };
 
   const fetchPnlLedger = useCallback(async () => {
     try {
@@ -275,8 +363,71 @@ export default function SentinelYieldConsole() {
   const handleStakePool = async (poolId?: string) => {
     setBusyAction(poolId ? `stake-${poolId}` : "stake-auto");
     setActionBanner(null);
+    const amount = Number(stakeAmount);
+
     try {
-      const amount = Number(stakeAmount);
+      if (connectedWallet) {
+        const eth = getEthereumProvider();
+        if (!eth) throw new Error("Connected wallet provider missing.");
+
+        const prepRes = await fetch(`${AGENT_URL}/api/stake/prepare`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            callerAddress: connectedWallet,
+            poolId,
+            amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
+            enableAutoExitGuard,
+          }),
+        });
+        const prep = await prepRes.json();
+        if (!prepRes.ok) {
+          setActionBanner({
+            tone: "error",
+            title: "Investment Blocked for Safety",
+            detail: prep.error || "Unable to prepare your deposit transaction.",
+          });
+          return;
+        }
+
+        let lastTxHash: string | undefined;
+        for (const reqItem of prep.txRequests as Array<{
+          step: string;
+          label: string;
+          to: string;
+          data: string;
+          valueHex: string;
+        }>) {
+          setActionBanner({
+            tone: "info",
+            title: `Approve in Your Wallet (${reqItem.step})`,
+            detail: reqItem.label,
+          });
+          const txHash = (await eth.request({
+            method: "eth_sendTransaction",
+            params: [
+              {
+                from: connectedWallet,
+                to: reqItem.to,
+                data: reqItem.data,
+                value: reqItem.valueHex,
+              },
+            ],
+          })) as string;
+          await waitForEvmReceipt(eth, txHash);
+          lastTxHash = txHash;
+        }
+
+        await syncLivePools(true, connectedWallet);
+        setActionBanner({
+          tone: "success",
+          title: `Invested ${prep.amountStaked} ${prep.symbol} safely`,
+          detail: `Deposited into ${prep.poolName}.${enableAutoExitGuard ? " 24/7 Auto-Exit protection is enabled." : ""}`,
+          etherscanUrl: lastTxHash ? `https://sepolia.etherscan.io/tx/${lastTxHash}` : undefined,
+        });
+        return;
+      }
+
       const res = await fetch(`${AGENT_URL}/api/stake/auto`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -298,7 +449,7 @@ export default function SentinelYieldConsole() {
       setActionBanner({
         tone: "success",
         title: `Invested ${data.stakeResult.amountStaked} ${data.stakeResult.symbol} safely`,
-        detail: `Placed into ${data.stakeResult.poolName}. Your updated vault balance is ${data.stakeResult.updatedStakedBalance.toFixed(4)} ${data.stakeResult.symbol}.`,
+        detail: `Placed into ${data.stakeResult.poolName}. Updated balance: ${data.stakeResult.updatedStakedBalance.toFixed(4)} ${data.stakeResult.symbol}.`,
         etherscanUrl: data.stakeResult.etherscanUrl,
         hashscanUrl: data.audit?.hashscanUrl,
       });
@@ -307,7 +458,7 @@ export default function SentinelYieldConsole() {
         tone: "info",
         title: "Local Guardian Server Needed for Live Deposits",
         detail:
-          "You are viewing live blockchain rates. To send real deposits, start the local agent server on port 4020 with your Sepolia key.",
+          "You are viewing live blockchain rates. To send real deposits, start the local agent server on port 4020 (or connect your wallet once the agent is running).",
       });
     } finally {
       setBusyAction(null);
@@ -318,10 +469,49 @@ export default function SentinelYieldConsole() {
     setBusyAction(poolId ? `withdraw-${poolId}` : "withdraw-all");
     setActionBanner(null);
     try {
+      if (connectedWallet) {
+        const eth = getEthereumProvider();
+        if (!eth) throw new Error("Connected wallet provider missing.");
+        const prepRes = await fetch(`${AGENT_URL}/api/withdraw/prepare`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callerAddress: connectedWallet, poolId }),
+        });
+        const prep = await prepRes.json();
+        if (!prepRes.ok || !prep.txRequest) {
+          setActionBanner({
+            tone: "error",
+            title: "Withdrawal Failed",
+            detail: prep.error || "Unable to prepare withdrawal.",
+          });
+          return;
+        }
+        const txHash = (await eth.request({
+          method: "eth_sendTransaction",
+          params: [
+            {
+              from: connectedWallet,
+              to: prep.txRequest.to,
+              data: prep.txRequest.data,
+              value: prep.txRequest.valueHex,
+            },
+          ],
+        })) as string;
+        await waitForEvmReceipt(eth, txHash);
+        await syncLivePools(true, connectedWallet);
+        setActionBanner({
+          tone: "success",
+          title: `Withdrew ${prep.stakedAmount.toFixed(4)} ${prep.symbol} to Your Wallet`,
+          detail: prep.txRequest.label,
+          etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+        });
+        return;
+      }
+
       const res = await fetch(`${AGENT_URL}/api/stake/withdraw`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ poolId }),
+        body: JSON.stringify({ poolId, callerAddress: activeCaller || undefined }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -448,6 +638,8 @@ export default function SentinelYieldConsole() {
       <AppleNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        connectedWallet={connectedWallet}
+        onConnectWallet={() => void connectBrowserWallet()}
         sepoliaAccount={sepoliaAccount}
         sepoliaBalance={sepoliaBalance}
         hederaAccount={hederaAccount}
@@ -660,6 +852,22 @@ export default function SentinelYieldConsole() {
                         </div>
                       </div>
 
+                      {/* Plain-English Auto-Exit Safety Shield Toggle */}
+                      <label className="flex items-start gap-2.5 text-[13px] text-[#5c5c62] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={enableAutoExitGuard}
+                          onChange={(e) => setEnableAutoExitGuard(e.target.checked)}
+                          className="mt-1 h-4 w-4 rounded border-[#d2d2d7] accent-[#0071e3]"
+                        />
+                        <span>
+                          <strong className="text-[#1d1d1f] font-medium">
+                            Turn on 24/7 Auto-Rescue
+                          </strong>{" "}
+                          (automatically pulls your funds out if a vault drops 50% or gets frozen)
+                        </span>
+                      </label>
+
                       <button
                         type="button"
                         onClick={() => void handleStakePool()}
@@ -668,9 +876,11 @@ export default function SentinelYieldConsole() {
                       >
                         {busyAction === "stake-auto"
                           ? "Investing Safely..."
-                          : `Invest in ${bestStakeablePool.symbol} Vault (${(
-                              bestStakeablePool.apyBps / 100
-                            ).toFixed(2)}% / yr)`}
+                          : connectedWallet
+                            ? `Invest from Your Wallet (${(bestStakeablePool.apyBps / 100).toFixed(2)}% / yr)`
+                            : `Invest in ${bestStakeablePool.symbol} Vault (${(
+                                bestStakeablePool.apyBps / 100
+                              ).toFixed(2)}% / yr)`}
                       </button>
                     </div>
                   ) : (
@@ -687,7 +897,7 @@ export default function SentinelYieldConsole() {
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>
                       <strong>Auto-Skipped {criticalPools.length} Risky Vaults:</strong> They are
-                      95%–100% borrowed right now, which makes withdrawing unsafe.
+                      overloaded or unstable right now, which makes withdrawing unsafe.
                     </span>
                   </div>
                 )}
@@ -720,13 +930,16 @@ export default function SentinelYieldConsole() {
                     <div className="space-y-3">
                       {stakedPools.map((sp) => {
                         const isCrit = sp.severity === "CRITICAL";
+                        const isWarn = sp.severity === "WARNING";
                         return (
                           <div
                             key={sp.poolId}
                             className={`p-4 rounded-lg border space-y-3 ${
                               isCrit
                                 ? "border-[#fecdd3] bg-[#fff0f2]"
-                                : "border-[#e5e5ea] bg-[#f5f5f7]"
+                                : isWarn
+                                  ? "border-[#fde68a] bg-[#fffbeb]"
+                                  : "border-[#e5e5ea] bg-[#f5f5f7]"
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -739,10 +952,16 @@ export default function SentinelYieldConsole() {
                                     className={`px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
                                       isCrit
                                         ? "bg-[#c41e3a] text-[#ffffff]"
-                                        : "bg-[#eaf7ef] text-[#1e7e48]"
+                                        : isWarn
+                                          ? "bg-[#92400e] text-[#ffffff]"
+                                          : "bg-[#eaf7ef] text-[#1e7e48]"
                                     }`}
                                   >
-                                    {isCrit ? "Danger — Exiting" : "Safe & Guarded"}
+                                    {isCrit
+                                      ? "Danger — Exiting"
+                                      : isWarn
+                                        ? "Watch Closely"
+                                        : "Safe & Guarded"}
                                   </span>
                                 </div>
                                 <p className="text-[13px] text-[#5c5c62] mt-0.5">
@@ -855,15 +1074,13 @@ export default function SentinelYieldConsole() {
         {/* ALL VAULTS TAB — Full Searchable List in Plain English */}
         {activeTab === "vaults" && (
           <div className="space-y-5">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
-                  All Live Savings Vaults ({filteredPools.length} of {pools.length})
-                </h1>
-                <p className="text-[14px] text-[#5c5c62] mt-1">
-                  Every lending vault found live across Aave V3, Compound V3, and Bonzo Finance.
-                </p>
-              </div>
+            <div>
+              <h1 className="text-[26px] sm:text-[32px] font-semibold tracking-[-0.02em] text-[#1d1d1f]">
+                All Live Savings Vaults ({filteredPools.length} of {pools.length})
+              </h1>
+              <p className="text-[14px] text-[#5c5c62] mt-1">
+                Every lending vault found live across Aave V3, Compound V3, and Bonzo Finance.
+              </p>
             </div>
 
             <section className="bg-[#ffffff] border border-[#e5e5ea] rounded-2xl overflow-hidden">
@@ -968,9 +1185,7 @@ export default function SentinelYieldConsole() {
                                 </span>
                               )}
                             </div>
-                            <div className="text-[12px] text-[#6e6e73] mt-0.5">
-                              {pool.protocol}
-                            </div>
+                            <div className="text-[12px] text-[#6e6e73] mt-0.5">{pool.protocol}</div>
                           </td>
                           <td className="py-3.5 px-3 text-[#5c5c62]">{pool.chain}</td>
                           <td className="py-3.5 px-3 text-right tabular-nums text-[#1d1d1f]">
@@ -978,9 +1193,9 @@ export default function SentinelYieldConsole() {
                           </td>
                           <td
                             className={`py-3.5 px-3 text-right tabular-nums font-medium ${
-                              pool.utilizationBps >= 9500
+                              pool.utilizationBps > 9200
                                 ? "text-[#c41e3a]"
-                                : pool.utilizationBps >= 8000
+                                : pool.utilizationBps >= 8500
                                   ? "text-[#92400e]"
                                   : "text-[#1d1d1f]"
                             }`}
@@ -1136,22 +1351,26 @@ export default function SentinelYieldConsole() {
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e73]">
           <span>SentinelYield · Automated Yield &amp; Protection</span>
           <div className="flex flex-wrap items-center gap-4">
-            <a
-              href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-[#1d1d1f]"
-            >
-              Sepolia Wallet
-            </a>
-            <a
-              href={`https://hashscan.io/testnet/account/${hederaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-[#1d1d1f]"
-            >
-              Hedera Wallet ({hederaAccount})
-            </a>
+            {sepoliaAccount && (
+              <a
+                href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[#1d1d1f]"
+              >
+                Sepolia Wallet
+              </a>
+            )}
+            {hederaAccount && (
+              <a
+                href={`https://hashscan.io/testnet/account/${hederaAccount}`}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[#1d1d1f]"
+              >
+                Hedera Wallet ({hederaAccount})
+              </a>
+            )}
           </div>
         </div>
       </footer>

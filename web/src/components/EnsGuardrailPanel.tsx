@@ -1,7 +1,16 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, CheckCircle2, Lock, Radio, Search, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Lock,
+  Radio,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import type { EnsResolution, GuardrailTrace, MonitorEvent } from "@/types/sentinel";
 
 interface EnsGuardrailPanelProps {
@@ -46,7 +55,7 @@ export function EnsGuardrailPanel({
                   24/7 Watchdog Activity
                 </h2>
                 <p className="text-[13px] text-[#5c5c62] mt-0.5">
-                  Live log of every background safety check and automatic exit.
+                  Live 5-tier safety checks powered by Chainlink &amp; Aave price feeds.
                 </p>
               </div>
             </div>
@@ -70,7 +79,7 @@ export function EnsGuardrailPanel({
                   </div>
                   <div>
                     <span className="text-[#6e6e73]">Safety Cap</span>
-                    <div className="font-medium text-[#1d1d1f]">Skip &ge;95% full</div>
+                    <div className="font-medium text-[#1d1d1f]">Skip &gt;92% full</div>
                   </div>
                 </div>
               </div>
@@ -142,14 +151,16 @@ export function EnsGuardrailPanel({
                 </p>
               </div>
             </div>
-            <a
-              href={`https://sepolia.etherscan.io/address/${bloxchainAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-0.5 text-[12px] text-[#0066cc] hover:underline shrink-0"
-            >
-              Vault Lock <ArrowUpRight className="w-3 h-3" />
-            </a>
+            {bloxchainAccount && (
+              <a
+                href={`https://sepolia.etherscan.io/address/${bloxchainAccount}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-0.5 text-[12px] text-[#0066cc] hover:underline shrink-0"
+              >
+                Vault Lock <ArrowUpRight className="w-3 h-3" />
+              </a>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

@@ -1,6 +1,7 @@
 import cors from "cors";
 import * as dotenv from "dotenv";
 import express from "express";
+import { Address, isAddress } from "viem";
 import { PoolAnomalyDetector } from "./anomalyDetector.js";
 import { BloxchainPoolExecutor } from "./bloxchainExecutor.js";
 import { resolveAgentEnsOnSepolia } from "./ensService.js";
@@ -20,23 +21,27 @@ const PORT = Number(process.env.PORT || 4020);
 const SEPOLIA_RPC_URL =
   process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
 
-const detector = new PoolAnomalyDetector({
-  maxTvlDropPct: 50,
-  windowMs: 10 * 60 * 1000,
-});
+const detector = new PoolAnomalyDetector();
 const hedera = new HederaAgentService();
 const x402Engine = new HederaX402Engine();
 const bloxchain = new BloxchainPoolExecutor();
 const staker = new RealPoolStaker();
 const monitor = new PoolMonitorService(detector, staker, hedera);
 
+function parseCallerAddress(raw: unknown): Address | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return isAddress(trimmed) ? (trimmed as Address) : null;
+}
+
 app.get("/api/health", (_req, res) => {
   const snapshotState = monitor.getSnapshotState();
   res.json({
     ok: true,
     service: "SentinelYield Autonomous Pool Discovery & Protection Agent",
-    hederaAccountId: process.env.HEDERA_ACCOUNT_ID || "0.0.11073932",
+    hederaAccountId: process.env.HEDERA_ACCOUNT_ID?.trim() || null,
     sepoliaAddress: getAgentSepoliaAddress(),
+    activeCallerAddress: snapshotState.discovery.callerAddress,
     governedAccount: bloxchain.getGovernedAccount(),
     capabilities: {
       bloxchainOnChainReady: bloxchain.isConfigured(),
@@ -60,12 +65,22 @@ app.get("/api/ens/resolve", async (req, res) => {
 
 /**
  * Discovers live on-chain pools across Aave V3 Sepolia, Compound V3 Sepolia,
- * and Bonzo Finance Hedera Testnet — zero fixed pool addresses in .env.
+ * and Bonzo Finance Hedera Testnet — tracking staked positions for the given ?caller=0x... address.
  */
 app.get("/api/pools/discover", async (req, res) => {
   try {
-    const forceFresh = req.query.fresh === "1" || monitor.getSnapshotState().discovery.pools.length === 0;
-    const state = forceFresh ? await monitor.scanNow("Live on-chain pool discovery") : monitor.getSnapshotState();
+    const caller = parseCallerAddress(req.query.caller);
+    const currentState = monitor.getSnapshotState();
+    const callerChanged =
+      caller && currentState.discovery.callerAddress?.toLowerCase() !== caller.toLowerCase();
+    const forceFresh =
+      req.query.fresh === "1" || currentState.discovery.pools.length === 0 || Boolean(callerChanged);
+    const state = forceFresh
+      ? await monitor.scanNow(
+          caller ? `Live discovery for caller ${caller.slice(0, 6)}...${caller.slice(-4)}` : "Live on-chain pool discovery",
+          caller
+        )
+      : currentState;
     res.json({
       policy: detector.getPolicy(),
       ...state,
@@ -85,13 +100,29 @@ app.get("/api/monitor/status", (_req, res) => {
 });
 
 /**
+ * Registers which caller address the continuous monitor watches for live staked positions.
+ */
+app.post("/api/monitor/watch", async (req, res) => {
+  const caller = parseCallerAddress(req.body?.callerAddress);
+  if (!caller) {
+    res.status(400).json({ error: "Provide valid Sepolia callerAddress (0x...)." });
+    return;
+  }
+  const state = await monitor.scanNow(`Switched monitored caller to ${caller}`, caller);
+  res.json({
+    policy: detector.getPolicy(),
+    ...state,
+  });
+});
+
+/**
  * Triggers an immediate real-time on-chain scan of all discovered & staked pools.
- * Automatically executes emergency withdraw on any staked pool breaching anomaly rules.
  */
 app.post("/api/monitor/scan", async (req, res) => {
   try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
     const reason = typeof req.body?.reason === "string" ? req.body.reason : "On-demand real-time scan";
-    const state = await monitor.scanNow(reason);
+    const state = await monitor.scanNow(reason, caller);
     res.json({
       policy: detector.getPolicy(),
       ...state,
@@ -99,6 +130,110 @@ app.post("/api/monitor/scan", async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Monitor scan failed",
+    });
+  }
+});
+
+/**
+ * Selects the best healthy pool and prepares unsigned Sepolia transactions so ANY calling
+ * browser wallet (MetaMask / EIP-1193) can stake & enable autonomous anomaly exit directly.
+ */
+app.post("/api/stake/prepare", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+
+    const state = await monitor.scanNow(`Pre-stake check for caller ${caller.slice(0, 6)}...`, caller);
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+
+    let targetPool = state.bestStakeablePool.snapshot;
+    let selectionRationale = state.bestStakeablePool.rationale;
+
+    if (requestedPoolId) {
+      const found = state.discovery.pools.find((p) => p.poolId === requestedPoolId);
+      if (!found) {
+        res.status(404).json({ error: `Discovered pool '${requestedPoolId}' not found.` });
+        return;
+      }
+      const ev = state.evaluations.find((e) => e.poolId === found.poolId);
+      if (ev?.shouldEmergencyWithdraw) {
+        res.status(400).json({
+          error: `Safety guardrail blocked staking into ${found.poolName}: ${ev.reason}`,
+          evaluation: ev,
+        });
+        return;
+      }
+      targetPool = found;
+      selectionRationale = `Caller & agent validated ${found.poolName} (${ev?.reason ?? "SAFE"})`;
+    }
+
+    if (!targetPool) {
+      res.status(400).json({
+        error: "No healthy stakeable pool currently satisfies all anomaly & liquidity guardrails.",
+      });
+      return;
+    }
+
+    const defaultAmount = targetPool.symbol === "WETH" ? 0.005 : targetPool.symbol === "WBTC" ? 0.05 : 250;
+    const requestedAmt = Number(req.body?.amount);
+    const amount = Number.isFinite(requestedAmt) && requestedAmt > 0 ? requestedAmt : defaultAmount;
+    const enableAutoExitGuard = req.body?.enableAutoExitGuard !== false;
+
+    const prepared = await staker.prepareStakeForCaller(
+      targetPool,
+      caller,
+      amount,
+      enableAutoExitGuard
+    );
+
+    res.json({
+      selectionRationale,
+      ...prepared,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to prepare caller stake transactions",
+    });
+  }
+});
+
+/**
+ * Prepares unsigned Sepolia withdraw() calldata so ANY calling user wallet can exit on-chain.
+ */
+app.post("/api/withdraw/prepare", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!caller) {
+      res.status(400).json({ error: "Provide valid callerAddress (0x...)." });
+      return;
+    }
+
+    const state = await monitor.scanNow(`Pre-withdraw check for caller ${caller.slice(0, 6)}...`, caller);
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+    const targetPool = requestedPoolId
+      ? state.discovery.pools.find((p) => p.poolId === requestedPoolId)
+      : state.stakedPools[0]?.pool;
+
+    if (!targetPool) {
+      res.status(400).json({ error: "No staked pool found for this caller address." });
+      return;
+    }
+
+    const prepared = await staker.prepareWithdrawForCaller(targetPool, caller);
+    if (!prepared.txRequest) {
+      res.status(400).json({
+        error: `Caller ${caller} holds 0 staked ${targetPool.symbol} in ${targetPool.poolName}.`,
+      });
+      return;
+    }
+
+    res.json(prepared);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to prepare caller withdraw transaction",
     });
   }
 });
@@ -201,7 +336,8 @@ app.post("/api/stake/withdraw", async (req, res) => {
       return;
     }
 
-    const state = await monitor.scanNow("Pre-withdraw live staked position check");
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    const state = await monitor.scanNow("Pre-withdraw live staked position check", caller);
     const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
 
     const targets = requestedPoolId
@@ -217,9 +353,12 @@ app.post("/api/stake/withdraw", async (req, res) => {
       return;
     }
 
+    const activeCaller = caller || (state.discovery.callerAddress as Address | null);
     const results = [];
     for (const pool of targets) {
-      const wRes = await staker.withdrawFromPoolOnChain(pool, "Emergency / User Exit");
+      const wRes = activeCaller
+        ? await staker.rescueDelegatedCallerPosition(pool, activeCaller, "Emergency / User Exit")
+        : await staker.withdrawFromPoolOnChain(pool, "Emergency / User Exit");
       const audit = wRes.withdrew
         ? await hedera.logAuditEvent("ONCHAIN_POOL_WITHDRAW", {
             poolId: pool.poolId,

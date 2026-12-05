@@ -42,6 +42,11 @@ export const hederaTestnetChain = defineChain({
 const AAVE_PROVIDER_ABI = parseAbi([
   "function getPool() view returns (address)",
   "function getPoolDataProvider() view returns (address)",
+  "function getPriceOracle() view returns (address)",
+]);
+
+const AAVE_ORACLE_ABI = parseAbi([
+  "function getAssetsPrices(address[] assets) view returns (uint256[])",
 ]);
 
 const AAVE_DATA_PROVIDER_ABI = parseAbi([
@@ -73,9 +78,10 @@ const ERC20_ABI = parseAbi([
 
 export interface DiscoveryResult {
   discoveredAtMs: number;
+  callerAddress: string | null;
   agentSepoliaAddress: string | null;
   agentSepoliaEthBalance: string | null;
-  agentHederaAccountId: string;
+  agentHederaAccountId: string | null;
   agentHederaHbarBalance: string | null;
   aavePoolAddress: Address | null;
   protocols: Array<{
@@ -112,7 +118,7 @@ async function discoverAaveV3Sepolia(
     transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
   });
 
-  const [poolAddress, dataProviderAddress] = await Promise.all([
+  const [poolAddress, dataProviderAddress, oracleAddress, blockNumberRaw] = await Promise.all([
     client.readContract({
       address: PROTOCOL_REGISTRIES.aaveV3Sepolia.addressesProvider,
       abi: AAVE_PROVIDER_ABI,
@@ -123,6 +129,12 @@ async function discoverAaveV3Sepolia(
       abi: AAVE_PROVIDER_ABI,
       functionName: "getPoolDataProvider",
     }),
+    client.readContract({
+      address: PROTOCOL_REGISTRIES.aaveV3Sepolia.addressesProvider,
+      abi: AAVE_PROVIDER_ABI,
+      functionName: "getPriceOracle",
+    }),
+    client.getBlockNumber(),
   ]);
 
   const reserves = await client.readContract({
@@ -131,9 +143,19 @@ async function discoverAaveV3Sepolia(
     functionName: "getAllReservesTokens",
   });
 
+  const oraclePricesRaw = await client
+    .readContract({
+      address: oracleAddress,
+      abi: AAVE_ORACLE_ABI,
+      functionName: "getAssetsPrices",
+      args: [reserves.map((r) => r.tokenAddress)],
+    })
+    .catch(() => [] as bigint[]);
+
   const now = Date.now();
+  const blockNumber = Number(blockNumberRaw);
   const pools = await Promise.all(
-    reserves.map(async (reserve): Promise<PoolSnapshot> => {
+    reserves.map(async (reserve, idx): Promise<PoolSnapshot> => {
       const [cfg, data, tokenAddrs] = await Promise.all([
         client.readContract({
           address: dataProviderAddress,
@@ -187,6 +209,12 @@ async function discoverAaveV3Sepolia(
       const availableLiquidity = Number(formatUnits(cashRaw, decimals));
       const totalAssets = Number(formatUnits(totalSupplyRaw, decimals));
       const userStaked = Number(formatUnits(userATokenBal, decimals));
+      const rawOracle = oraclePricesRaw[idx];
+      const oraclePriceUsd =
+        typeof rawOracle === "bigint" && rawOracle > 0n
+          ? Number(formatUnits(rawOracle, 8))
+          : undefined;
+      const sharePrice = Number(formatUnits(data[9], 27));
 
       return {
         poolId: `aave-v3-sepolia-${reserve.symbol.toLowerCase()}`,
@@ -201,12 +229,16 @@ async function discoverAaveV3Sepolia(
         isActive,
         isFrozen,
         stakeSupported: isActive && !isFrozen,
+        stakerAddress: agentAddress,
         userStaked,
         timestampMs: now,
+        blockNumber,
         availableLiquidity,
         totalAssets,
         utilizationBps,
         apyBps,
+        oraclePriceUsd,
+        sharePrice,
       };
     })
   );
@@ -348,11 +380,14 @@ async function discoverBonzoHederaTestnet(): Promise<PoolSnapshot[]> {
  * Dynamically discovers every deployed yield reserve across Aave V3 Sepolia,
  * Compound V3 Sepolia, and Bonzo Finance Hedera Testnet — with zero hardcoded pool addresses.
  */
-export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
+export async function discoverAllOnChainPools(
+  callerAddress?: Address | null
+): Promise<DiscoveryResult> {
   const sepoliaRpcUrl =
     process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com";
   const agentSepoliaAddress = getAgentSepoliaAddress();
-  const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || "0.0.11073932";
+  const activeWallet = callerAddress || agentSepoliaAddress;
+  const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || null;
 
   const sepoliaClient = createPublicClient({
     chain: sepolia,
@@ -360,13 +395,15 @@ export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
   });
 
   const [aaveRes, compRes, bonzoRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
-    discoverAaveV3Sepolia(sepoliaRpcUrl, agentSepoliaAddress),
-    discoverCompoundV3Sepolia(sepoliaRpcUrl, agentSepoliaAddress),
+    discoverAaveV3Sepolia(sepoliaRpcUrl, activeWallet),
+    discoverCompoundV3Sepolia(sepoliaRpcUrl, activeWallet),
     discoverBonzoHederaTestnet(),
-    agentSepoliaAddress ? sepoliaClient.getBalance({ address: agentSepoliaAddress }) : Promise.resolve(null),
-    fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
-      signal: AbortSignal.timeout(8000),
-    }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null)),
+    activeWallet ? sepoliaClient.getBalance({ address: activeWallet }) : Promise.resolve(null),
+    agentHederaAccountId
+      ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
+          signal: AbortSignal.timeout(8000),
+        }).then((r) => (r.ok ? (r.json() as Promise<{ balance?: { balance?: number } }>) : null))
+      : Promise.resolve(null),
   ]);
 
   const protocols: DiscoveryResult["protocols"] = [];
@@ -446,6 +483,7 @@ export async function discoverAllOnChainPools(): Promise<DiscoveryResult> {
 
   return {
     discoveredAtMs: Date.now(),
+    callerAddress: activeWallet,
     agentSepoliaAddress,
     agentSepoliaEthBalance,
     agentHederaAccountId,

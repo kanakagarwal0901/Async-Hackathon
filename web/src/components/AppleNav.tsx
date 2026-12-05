@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, Menu, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Menu, RefreshCw, Wallet, X } from "lucide-react";
 import type { WorkspaceTab } from "@/types/sentinel";
 
 interface AppleNavProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
+  connectedWallet: string | null;
+  onConnectWallet: () => void;
   sepoliaAccount: string;
   sepoliaBalance: string | null;
   hederaAccount: string;
@@ -26,6 +28,8 @@ const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
 export function AppleNav({
   activeTab,
   onSelectTab,
+  connectedWallet,
+  onConnectWallet,
   sepoliaAccount,
   sepoliaBalance,
   hederaAccount,
@@ -39,7 +43,7 @@ export function AppleNav({
 
   return (
     <header className="sticky top-0 z-30 bg-[#ffffff] border-b border-[#e5e5ea]">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
         {/* Brand Mark + Plain Status */}
         <button
           type="button"
@@ -108,39 +112,56 @@ export function AppleNav({
           })}
         </nav>
 
-        {/* Right Wallet Summary & Refresh */}
-        <div className="hidden sm:flex items-center gap-3 shrink-0">
-          <div className="hidden lg:flex items-center gap-2 text-[12px] text-[#5c5c62] tabular-nums">
+        {/* Right Wallet & Refresh */}
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
+          {sepoliaAccount && (
             <a
               href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] transition-colors"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[12px] text-[#1d1d1f] tabular-nums transition-colors"
               title="View Ethereum Sepolia wallet"
             >
               <span>ETH: {sepoliaBalance ?? "..."}</span>
               <ArrowUpRight className="w-3 h-3 text-[#6e6e73]" />
             </a>
+          )}
+          {hederaAccount && (
             <a
               href={`https://hashscan.io/testnet/account/${hederaAccount}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] transition-colors"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[12px] text-[#1d1d1f] tabular-nums transition-colors"
               title="View Hedera wallet"
             >
               <span>HBAR: {hederaBalance ?? "..."}</span>
               <ArrowUpRight className="w-3 h-3 text-[#6e6e73]" />
             </a>
-          </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onConnectWallet}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-medium transition-colors ${
+              connectedWallet
+                ? "bg-[#eaf7ef] text-[#1e7e48] border border-[#b7e4c7]"
+                : "bg-[#f5f5f7] text-[#1d1d1f] border border-[#d2d2d7] hover:bg-[#e8e8ed]"
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            {connectedWallet
+              ? `${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}`
+              : "Connect Wallet"}
+          </button>
 
           <button
             type="button"
             onClick={onRefreshRates}
             disabled={loadingPools || busy}
-            className="inline-flex items-center gap-1.5 h-8 px-4 rounded-full bg-[#0071e3] text-[#ffffff] text-[13px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0071e3] text-[#ffffff] text-[13px] font-medium hover:bg-[#0077ed] transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingPools ? "animate-spin" : ""}`} />
-            Refresh Rates
+            Refresh
           </button>
         </div>
 
@@ -148,12 +169,11 @@ export function AppleNav({
         <div className="flex md:hidden items-center gap-2">
           <button
             type="button"
-            onClick={onRefreshRates}
-            disabled={loadingPools || busy}
-            className="sm:hidden inline-flex items-center gap-1 h-8 px-3 rounded-full bg-[#0071e3] text-[#ffffff] text-[12px] font-medium disabled:opacity-50"
+            onClick={onConnectWallet}
+            className="sm:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-[#f5f5f7] border border-[#d2d2d7] text-[#1d1d1f] text-[12px] font-medium"
           >
-            <RefreshCw className={`w-3 h-3 ${loadingPools ? "animate-spin" : ""}`} />
-            Refresh
+            <Wallet className="w-3.5 h-3.5" />
+            {connectedWallet ? `${connectedWallet.slice(0, 4)}..` : "Wallet"}
           </button>
           <button
             type="button"
@@ -195,22 +215,26 @@ export function AppleNav({
           </nav>
 
           <div className="pt-2 border-t border-[#efeff4] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5c5c62] tabular-nums">
-            <a
-              href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[#1d1d1f]"
+            <button
+              type="button"
+              onClick={() => {
+                onRefreshRates();
+                setMobileOpen(false);
+              }}
+              className="text-[#0066cc] font-medium"
             >
-              Sepolia: {sepoliaBalance ?? "..."} ETH <ArrowUpRight className="w-3 h-3" />
-            </a>
-            <a
-              href={`https://hashscan.io/testnet/account/${hederaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[#1d1d1f]"
-            >
-              Hedera: {hederaBalance ?? "..."} HBAR <ArrowUpRight className="w-3 h-3" />
-            </a>
+              Refresh Live Rates
+            </button>
+            {hederaAccount && (
+              <a
+                href={`https://hashscan.io/testnet/account/${hederaAccount}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#1d1d1f]"
+              >
+                Hedera: {hederaBalance ?? "..."} HBAR <ArrowUpRight className="w-3 h-3" />
+              </a>
+            )}
           </div>
         </div>
       )}

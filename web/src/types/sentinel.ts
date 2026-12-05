@@ -19,6 +19,9 @@ export interface LivePool {
   utilizationBps: number;
   apyBps: number;
   severity: "SAFE" | "WARNING" | "CRITICAL";
+  withdrawPct?: 0 | 50 | 100;
+  blacklisted?: boolean;
+  triggeredGuards?: string[];
   riskAdjustedScore: number;
   reason: string;
   peakTvlInWindow?: number;
