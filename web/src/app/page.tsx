@@ -485,12 +485,12 @@ export default function SentinelYieldConsole() {
     setSelectedPoolId(null);
     setWithdrawAmounts({});
     setSepoliaBalance(null);
-    await applyConnectedAccount(null, false);
     setActionBanner({
       tone: "info",
       title: "Wallet Disconnected",
       detail: "Your MetaMask session has been disconnected. Connect again anytime to manage deposits.",
     });
+    await applyConnectedAccount(null, false);
   };
 
   const fetchPnlLedger = useCallback(async () => {
