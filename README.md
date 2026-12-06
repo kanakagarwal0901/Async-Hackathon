@@ -113,6 +113,22 @@ All emergency exits from [`SentinelAutopilotVaultV2.sol`](contracts/contracts/Se
 
 ### 4.1 Hedera — Most Profitable Agent & Smartest DeFi Agent
 
+#### Why SentinelYield Needs Hedera (Deep Architectural Role)
+Without **Hedera**, SentinelYield would only be a passive Ethereum Sepolia watcher paying its own gas and RPC costs off-chain. Integrating Hedera gives the system three capabilities that high-fee EVM testnets cannot match for a 25-second autonomous loop:
+1. **Self-Funding Micro-Payments via Hedera x402:** Charging `+0.25 HBAR` per risk scan while paying `-0.01 HBAR` for compute/telemetry spend leaves a **~96% net margin** (`+0.2399 HBAR`), letting the agent fund itself on-chain instead of relying on manual top-ups.
+2. **Permanent Public Audit Trail via HCS:** Every risk alert, x402 P&L ledger snapshot, and swap decision commits immutably to **Hedera Consensus Service Topic `0.0.11750161`** for roughly `0.0001 HBAR` per message.
+3. **Real Cross-Chain DeFi Rebalancing via HTS & SaucerSwap:** When Sepolia pools look healthy (`SAFE`), the agent deploys HBAR into `SAUCE` on **SaucerSwap V1 (`0.0.19264`)**; when market stress rises, it exits back into `HBAR` autonomously.
+
+#### What Existed Before vs. Newly Integrated Hedera Services (Backed by Git History)
+*(Note: Per [`specs/00-hackathon-compliance.md`](specs/00-hackathon-compliance.md), SentinelYield was started fresh for this hackathon under the Classic track—zero pre-existing proprietary code—and evolved from an Ethereum Sepolia core into a cross-chain Hedera-powered agent across public commits in [`Async-Hackathon`](https://github.com/kanakagarwal0901/Async-Hackathon):)*
+
+| Stage / Commits | What Existed vs. What Changed |
+| :--- | :--- |
+| **Original Core Build (`6e6d4a6`, `235c855`, `d470fb6`)** | Built core Sepolia contracts (`GuardedYieldPool`, `MockUSDC`), the initial `PoolAnomalyDetector`, and a read-only `93`-line Hedera market poller (`bonzoService.ts`) with **no x402 facilitator, no live counterparty settlement, no outbound compute transfers, and no Hedera DEX swaps**. |
+| **New Service: Real `@x402/hedera` Settlement Engine (`453c392`, `e4fc1a8`)** | Added [`agent/src/x402Hedera.ts`](agent/src/x402Hedera.ts) (`ExactHederaScheme`, `x402Facilitator`, `createClientHederaSigner`), wired external counterparty `0.0.11750162` to settle `0.25 HBAR` live on Testnet, added outbound `TransferTransaction` compute spend (`-0.01 HBAR` -> `0.0.98`), and hydrated live HCS topic history (`hederaService.ts` `+49` lines). |
+| **New Service: Cross-Chain SaucerSwap V1 & HTS Swaps (`d90cb18`, `4a8d29f`)** | Rebuilt [`agent/src/bonzoService.ts`](agent/src/bonzoService.ts) (`+351` lines in `d90cb18`, `+53` lines in `4a8d29f`) replacing read-only polling with native `@hiero-ledger/sdk` **`TokenAssociateTransaction`** (`WHBAR` `0.0.15058`, `SAUCE` `0.0.1183558`), live **SaucerSwap V1 (`0.0.19264`)** `HBAR <-> SAUCE` swaps via Hashio EVM RPC (`getSafeGasPrice()` + retries), and MCP/A2A P&L endpoints (`get_hedera_pnl`, `get_bonzo_position`). |
+| **Production Rollout Beyond Localhost (`81343e5`–`7f3e61e`)** | Added `render.yaml`, deployed public **Render (`:4020`)** and **Vercel** services, and pointed Sepolia ENSv2 `agent.x402_endpoint` directly to the live Render paywall (`https://sentinelyield-agent.onrender.com/api/x402/protect`). |
+
 #### How We Used & Integrated Hedera Tools
 - **Self-Hosted HTTP `402` Revenue Loop (`@x402/core` + `@x402/hedera`):**  
   Implemented in [`agent/src/x402Hedera.ts`](agent/src/x402Hedera.ts) and wired to `POST /api/x402/protect` and `POST /api/x402/auto-pay` in [`agent/src/server.ts`](agent/src/server.ts). Callers without a payment header get HTTP `402 Payment Required` (`x402Version: 2`, `ExactHederaScheme`, `hedera:testnet`, `0.25 HBAR` / `25000000 tinybar`). Counterparty account `0.0.11750162` signs using `createClientHederaSigner` + `x402HTTPClient`, and the agent settles it on Hedera Testnet via `x402Facilitator`.
@@ -124,8 +140,9 @@ All emergency exits from [`SentinelAutopilotVaultV2.sol`](contracts/contracts/Se
 - **Autonomous Hedera DeFi Swaps & Lending Discovery (`agent/src/bonzoService.ts` & `agent/src/poolDiscovery.ts`):**  
   Before acting on Hedera, the agent checks live Sepolia market health. When markets are `SAFE`, it swaps `HBAR -> SAUCE` (`0.0.1183558`) on **SaucerSwap V1 Router (`0.0.19264`)** via Hashio EVM RPC (`POST /api/hedera/defi-action`); when risk climbs, it unwinds `SAUCE -> HBAR` and logs the decision to HCS. `poolDiscovery.ts` also queries live reserve data from **Bonzo Finance** (`0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024`). Live HBAR balances are read from Hedera Mirror Node (`testnet.mirrornode.hedera.com`) and shown in [`HederaLedgerPanel.tsx`](web/src/components/HederaLedgerPanel.tsx).
 
-#### Live Verified Hedera Proofs (HashScan Testnet)
-- **Agent Account:** [`0.0.11073932`](https://hashscan.io/testnet/account/0.0.11073932) | **Counterparty Client:** [`0.0.11750162`](https://hashscan.io/testnet/account/0.0.11750162) | **HCS Topic:** [`0.0.11750161`](https://hashscan.io/testnet/topic/0.0.11750161)
+#### Live Deployment & Verified On-Chain Proofs Beyond Localhost
+- **Public Production Services:** Live Web App on Vercel ([`sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app)), live Agent API on Render ([`sentinelyield-agent.onrender.com`](https://sentinelyield-agent.onrender.com)), and live ENSv2 `agent.x402_endpoint` updated on-chain in commit `7f3e61e`.
+- **Hedera Accounts & Audit Stream:** Agent Account [`0.0.11073932`](https://hashscan.io/testnet/account/0.0.11073932) | Counterparty Client [`0.0.11750162`](https://hashscan.io/testnet/account/0.0.11750162) | HCS Topic [`0.0.11750161`](https://hashscan.io/testnet/topic/0.0.11750161)
 - **Live SaucerSwap Swap (`0.5 HBAR -> 27.506678 SAUCE`):** [`0x4bb98a...3f5dbb`](https://hashscan.io/testnet/transaction/0x4bb98a63e2b1aa7649f18e094501dac10b92cef0fcdfc7d4bc1348ed3d3f5dbb) + HCS Log [`0.0.11073932@1796555009.632605080`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555009.632605080)
 - **Live x402 Counterparty Payment (`+0.25 HBAR`):** [`0.0.11073932@1796555010.968708211`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555010.968708211)
 - **Live Compute Input Spend (`-0.01 HBAR`):** [`0.0.11073932@1796555016.386925121`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555016.386925121)
@@ -138,6 +155,11 @@ All emergency exits from [`SentinelAutopilotVaultV2.sol`](contracts/contracts/Se
   2. **Key Format Differences Across Libraries:** `@hiero-ledger/sdk`, `@x402/hedera`, and `viem` each handle DER (`302e...`), raw 64-char hex, and `0x`-prefixed ECDSA keys differently, so we had to write custom parsers (`parseHederaKey`, `getEvmPrivateKey`) to keep one key working across all flows.
   3. **HTS Token Association Before EVM DEX Swaps:** Executing an EVM swap on SaucerSwap fails unless the Hedera account already associated `WHBAR` (`0.0.15058`) and `SAUCE` (`0.0.1183558`) via native `@hiero-ledger/sdk` `TokenAssociateTransaction`, which added extra cross-SDK setup in `ensureTokensAssociated()`.
 - **Comment / Suggestion:** Shipping an official `viem`-friendly key helper in `@x402/hedera` and clearer examples on pre-associating HTS tokens before EVM router swaps would save developers a lot of trial and error.
+
+#### Post-Hackathon Hedera Roadmap
+1. **Hedera Mainnet Rollout & Live Bonzo Supply Vaults:** Move the x402 facilitator, HCS risk stream, and rebalancing router onto `hedera:mainnet`, adding direct Bonzo Finance supply/withdraw positions alongside SaucerSwap V2 liquidity routing.
+2. **Paid Third-Party Agent Subscriptions (`x402` + A2A/MCP):** Open `https://sentinelyield-agent.onrender.com/api/x402/protect` and `/api/mcp` so external wallets, DAO treasuries, and partner AI agents can buy continuous pool-drain alerts on-demand using HBAR or Hedera USDC.
+3. **Cross-Chain HCS Proof Attestations:** Use verified HCS sequence proofs from Hedera as pre-execution safety checks before multi-chain vaults on Base, Arbitrum, and Ethereum deploy idle user liquidity.
 
 ---
 
