@@ -104,7 +104,8 @@ export class PoolMonitorService {
    */
   public async scanNow(
     triggerReason = "Manual scan",
-    callerAddress?: Address | null
+    callerAddress?: Address | null,
+    forceNewScan = false
   ): Promise<{
     discovery: DiscoveryResult;
     evaluations: AnomalyEvaluation[];
@@ -121,7 +122,12 @@ export class PoolMonitorService {
     }
     const targetCaller = callerAddress !== undefined ? callerAddress : this.activeCallerAddress;
 
+    if (forceNewScan && this.inFlightScan) {
+      await this.inFlightScan.catch(() => null);
+    }
+
     if (
+      !forceNewScan &&
       this.inFlightScan &&
       this.inFlightCaller === (targetCaller?.toLowerCase() ?? null)
     ) {

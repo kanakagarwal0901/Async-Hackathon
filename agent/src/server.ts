@@ -350,7 +350,7 @@ app.post("/api/autopilot/invest", async (req, res) => {
       hcsHashscanUrl: audit.hashscanUrl,
     });
 
-    const refreshedState = await monitor.scanNow("Post-Autopilot invest balance verification", caller);
+    const refreshedState = await monitor.scanNow("Post-Autopilot invest balance verification", caller, true);
     res.json({
       investResult,
       audit,
@@ -596,7 +596,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     }
 
     // Capture healthy pre-exploit baseline
-    const baselineScan = await monitor.scanNow("Demo healthy baseline snapshot", demoTargetAddress);
+    const baselineScan = await monitor.scanNow("Demo healthy baseline snapshot", demoTargetAddress, true);
     const baselinePool =
       baselineScan.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
 
@@ -605,14 +605,30 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     const drain = await staker.triggerDemoExploitDrain(baselinePool, drainBps);
 
     // 2. Run real-time anomaly scan -> detector triggers -> agent ACTUALLY rescues on-chain!
-    const postScan = await monitor.scanNow(
+    // Force a brand-new scan post-drain so we never join a pre-drain inFlightScan, and retry once if RPC lags 1 block.
+    let postScan = await monitor.scanNow(
       `Live Abnormality Detected (${mode === "TIER1_50" ? "-20% Fast Velocity" : "-60% Catastrophe Drain"})`,
-      demoTargetAddress
+      demoTargetAddress,
+      true
     );
+    let postEvalCheck = postScan.evaluations.find((e) => e.poolId === baselinePool.poolId);
+    if (
+      postEvalCheck &&
+      !postEvalCheck.shouldEmergencyWithdraw &&
+      !postScan.autoExits.some((x) => x.withdrew)
+    ) {
+      await new Promise((r) => setTimeout(r, 1200));
+      postScan = await monitor.scanNow(
+        `Live Abnormality Detected (${mode === "TIER1_50" ? "-20% Fast Velocity" : "-60% Catastrophe Drain"})`,
+        demoTargetAddress,
+        true
+      );
+    }
+
     // Keep anonymous monitor state clean if no MetaMask caller was connected
     const clientState = caller
       ? postScan
-      : await monitor.scanNow("Post-demo public pool refresh", null);
+      : await monitor.scanNow("Post-demo public pool refresh", null, true);
 
     // If a concurrent background watchdog tick rescued the crashed pool milliseconds before postScan,
     // surface those real on-chain AUTO_EMERGENCY_EXIT events so the UI receipt always shows the rescue tx.
@@ -707,7 +723,7 @@ app.post("/api/demo/restore-pool", async (req, res) => {
     }
 
     detector.resetPoolTelemetry(targetPool.poolId);
-    const refreshedState = await monitor.scanNow("Restored demo pool liquidity from Treasury & cleared cooldown", caller);
+    const refreshedState = await monitor.scanNow("Restored demo pool liquidity from Treasury & cleared cooldown", caller, true);
 
     res.json({
       poolId: targetPool.poolId,

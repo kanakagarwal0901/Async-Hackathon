@@ -1954,6 +1954,11 @@ export default function SentinelYieldConsole() {
                               </div>
                               <div className="text-[var(--muted)]">{ev.message}</div>
                               <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                {ev.txHash && (
+                                  <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--surface-solid)] border border-[var(--border-subtle)] text-[var(--text)]">
+                                    Tx: {ev.txHash.slice(0, 10)}...{ev.txHash.slice(-6)}
+                                  </span>
+                                )}
                                 {ev.etherscanUrl && (
                                   <a
                                     href={ev.etherscanUrl}
