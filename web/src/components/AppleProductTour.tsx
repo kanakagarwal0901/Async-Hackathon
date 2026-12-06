@@ -86,9 +86,9 @@ export function AppleProductTour({
               3. Tiered caution exit &amp; full emergency exit
             </div>
             <p className="text-[13px] text-[var(--muted)]">
-              A sudden {fastDropLabel} drop in {fastWinLabel} minutes triggers a partial caution exit
-              before liquidity dries up. A {rescueLabel} drop in {windowLabel} minutes exits completely
-              and logs proof on Hedera.
+              A sudden {fastDropLabel} drop in {fastWinLabel} minutes triggers an immediate 100%
+              fast-velocity rescue exit before liquidity dries up. A {rescueLabel} drop in{" "}
+              {windowLabel} minutes blacklists the pool and logs proof on Hedera.
             </p>
           </div>
         </div>

@@ -116,7 +116,7 @@ export function EnsGuardrailPanel({
             <div className="font-semibold text-[var(--text)] mt-0.5">
               &ge;{fastPct}% in {fastWinMin}m
             </div>
-            <div className="text-[12px] text-[var(--muted)]">Pulls 50%–100% out</div>
+            <div className="text-[12px] text-[var(--muted)]">Pulls 100% out</div>
           </div>
           <div className="p-3.5 rounded-xl mono-subcard">
             <div className="text-[12px] text-[var(--faint)]">Tier 2: Steady Drain</div>

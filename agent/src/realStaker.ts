@@ -43,6 +43,7 @@ const GUARDED_POOL_ABI = parseAbi([
   "function emergencyWithdraw() returns (uint256 rescuedAssets)",
   "function previewRedeem(address account) view returns (uint256)",
   "function availableLiquidity() view returns (uint256)",
+  "function borrowedAssets() view returns (uint256)",
   "function simulateExploitDrain(uint256 drainBps, address sink)",
   "function clearSimulatedDebt()",
 ]);
@@ -936,37 +937,111 @@ export class RealPoolStaker {
     }
   }
 
+  /**
+   * Automatically restores simulated exploit-drained funds from the configured Treasury
+   * back into `GuardedYieldPool` (reading on-chain `borrowedAssets()` so even without
+   * a client-passed amount, the exact drained total returns from Treasury to the pool)
+   * and resets simulated debt back to 0.
+   */
   public async restoreDemoPoolLiquidity(
     pool: PoolSnapshot,
-    humanAmount: number
-  ): Promise<{ txHash: Hex; etherscanUrl: string } | null> {
-    if (pool.protocol !== "GuardedYieldPool" || !pool.tokenAddress || humanAmount <= 0) {
+    humanAmount?: number
+  ): Promise<{
+    txHash?: Hex;
+    etherscanUrl?: string;
+    restoredAmount: number;
+    sourceTreasury: Address;
+  } | null> {
+    if (pool.protocol !== "GuardedYieldPool" || !pool.tokenAddress) {
       return null;
     }
     const { account, publicClient, walletClient } = this.getSigner();
     const decimals = pool.decimals ?? 6;
-    const rawAmount = parseUnits(humanAmount.toFixed(decimals), decimals);
     const tokenAddr = pool.tokenAddress as Address;
     const poolAddr = pool.address as Address;
-    const receiver = getTreasuryAddress() ?? account.address;
+    const treasury = getTreasuryAddress() ?? account.address;
 
-    const bal = await publicClient.readContract({
-      address: tokenAddr,
-      abi: ERC20_ABI,
-      functionName: "balanceOf",
-      args: [account.address],
-    });
-    if (bal < rawAmount) {
-      return null;
+    let borrowedRaw = 0n;
+    try {
+      borrowedRaw = await publicClient.readContract({
+        address: poolAddr,
+        abi: GUARDED_POOL_ABI,
+        functionName: "borrowedAssets",
+      });
+    } catch {
+      borrowedRaw = 0n;
     }
 
-    const allowance = await publicClient.readContract({
+    const reqRaw =
+      humanAmount !== undefined && Number.isFinite(humanAmount) && humanAmount > 0
+        ? parseUnits(humanAmount.toFixed(decimals), decimals)
+        : 0n;
+    const rawToRestore = borrowedRaw > reqRaw ? borrowedRaw : reqRaw;
+
+    if (borrowedRaw > 0n) {
+      const clearHash = await walletClient.writeContract({
+        address: poolAddr,
+        abi: GUARDED_POOL_ABI,
+        functionName: "clearSimulatedDebt",
+        account,
+        chain: sepolia,
+      });
+      await publicClient.waitForTransactionReceipt({ hash: clearHash });
+    }
+
+    if (rawToRestore === 0n) {
+      return { restoredAmount: 0, sourceTreasury: treasury };
+    }
+
+    const [tBal, tAllow] = await Promise.all([
+      publicClient.readContract({
+        address: tokenAddr,
+        abi: ERC20_ABI,
+        functionName: "balanceOf",
+        args: [treasury],
+      }),
+      treasury.toLowerCase() === account.address.toLowerCase()
+        ? Promise.resolve(maxUint256)
+        : publicClient.readContract({
+            address: tokenAddr,
+            abi: ERC20_ABI,
+            functionName: "allowance",
+            args: [treasury, account.address],
+          }),
+    ]);
+
+    if (tBal < rawToRestore) {
+      const needH = Number(formatUnits(rawToRestore, decimals)).toFixed(2);
+      const haveH = Number(formatUnits(tBal, decimals)).toFixed(2);
+      throw new Error(
+        `Treasury (${treasury}) holds only ${haveH} ${pool.symbol}, cannot restore ${needH} ${pool.symbol}.`
+      );
+    }
+
+    if (treasury.toLowerCase() !== account.address.toLowerCase()) {
+      if (tAllow < rawToRestore) {
+        throw new Error(
+          `Treasury (${treasury}) must approve agent relayer (${account.address}) to return mUSDC during pool restore.`
+        );
+      }
+      const pullHash = await walletClient.writeContract({
+        address: tokenAddr,
+        abi: ERC20_ABI,
+        functionName: "transferFrom",
+        args: [treasury, account.address, rawToRestore],
+        account,
+        chain: sepolia,
+      });
+      await publicClient.waitForTransactionReceipt({ hash: pullHash });
+    }
+
+    const poolAllow = await publicClient.readContract({
       address: tokenAddr,
       abi: ERC20_ABI,
       functionName: "allowance",
       args: [account.address, poolAddr],
     });
-    if (allowance < rawAmount) {
+    if (poolAllow < rawToRestore) {
       const appHash = await walletClient.writeContract({
         address: tokenAddr,
         abi: ERC20_ABI,
@@ -982,11 +1057,17 @@ export class RealPoolStaker {
       address: poolAddr,
       abi: GUARDED_POOL_ABI,
       functionName: "depositFor",
-      args: [rawAmount, receiver],
+      args: [rawToRestore, treasury],
       account,
       chain: sepolia,
     });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
-    return { txHash, etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}` };
+
+    return {
+      txHash,
+      etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+      restoredAmount: Number(formatUnits(rawToRestore, decimals)),
+      sourceTreasury: treasury,
+    };
   }
 }

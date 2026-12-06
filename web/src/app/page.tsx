@@ -68,7 +68,6 @@ function formatSafetyLabel(pool: LivePool): string {
   const guardText = guardKey ? GUARD_LABELS[guardKey] : null;
   if (pool.severity === "CRITICAL") return guardText ?? "Too Full / Unsafe";
   if (pool.severity === "WARNING") {
-    if (pool.withdrawPct === 50) return "50% Caution Guard";
     return guardText ?? "Watch Closely";
   }
   return "Healthy";

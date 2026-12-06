@@ -280,17 +280,15 @@ export class PoolAnomalyDetector {
       );
     }
 
-    // Tier 1: Fast Velocity Guard (>= 15% TVL drop in 2m or 10 blocks)
+    // Tier 1: Fast Velocity Guard (>= 15% TVL drop in 2m or 10 blocks -> always save 100%)
     if (tvlDropPct2m >= this.policy.fastVelocityDropPct) {
       triggeredGuards.push("TIER_1_FAST_VELOCITY");
       severity = "CRITICAL";
       shouldEmergencyWithdraw = true;
-      const partialOnly =
-        snapshot.utilizationBps < this.policy.fastVelocityUtilThresholdBps && withdrawPct < 100;
-      withdrawPct = partialOnly ? 50 : 100;
-      if (hcsAlertLevel === "NONE") hcsAlertLevel = withdrawPct === 100 ? "CRITICAL" : "WARNING";
+      withdrawPct = 100;
+      hcsAlertLevel = "CRITICAL";
       reasons.push(
-        `Tier 1 Fast Velocity: dropped ${tvlDropPct2m.toFixed(1)}% in <=2m/10 blocks (withdraw ${withdrawPct}%)`
+        `Tier 1 Fast Velocity: dropped ${tvlDropPct2m.toFixed(1)}% in <=2m/10 blocks (withdraw 100%)`
       );
     }
 

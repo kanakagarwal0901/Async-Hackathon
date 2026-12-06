@@ -129,7 +129,7 @@ test("selectBestPool picks highest risk-adjusted healthy pool while blocking uti
   assert.equal(evals[1].shouldEmergencyWithdraw, true);
 });
 
-test("Tier 1 Fast Velocity Guard triggers 50% partial exit if util < 85% and 100% exit if util >= 85% within 2m or 10 blocks", () => {
+test("Tier 1 Fast Velocity Guard triggers 100% full exit regardless of utilization within 2m or 10 blocks", () => {
   const detector = new PoolAnomalyDetector();
   const now = 1_700_000_000_000;
 
@@ -147,7 +147,7 @@ test("Tier 1 Fast Velocity Guard triggers 50% partial exit if util < 85% and 100
     apyBps: 500,
   });
 
-  // 18% drop within 90 seconds (and 7 blocks), utilization 60% (< 85%) -> withdraw 50%
+  // 18% drop within 90 seconds (and 7 blocks), utilization 60% (< 85%) -> still withdraw 100%
   const evPartial = detector.evaluate({
     poolId: "vel-partial",
     poolName: "Velocity Pool Low Util",
@@ -161,7 +161,7 @@ test("Tier 1 Fast Velocity Guard triggers 50% partial exit if util < 85% and 100
     apyBps: 500,
   });
   assert.equal(evPartial.shouldEmergencyWithdraw, true);
-  assert.equal(evPartial.withdrawPct, 50);
+  assert.equal(evPartial.withdrawPct, 100);
   assert.equal(evPartial.blacklisted, false);
   assert.ok(evPartial.triggeredGuards.includes("TIER_1_FAST_VELOCITY"));
 

@@ -82,11 +82,9 @@ export function TvlVelocityChart({
               ? `Blocked (${primaryGuard})`
               : "Blocked (High Risk)";
           const warnBadgeText =
-            pool.withdrawPct === 50
-              ? "50% Caution Guard"
-              : primaryGuard
-                ? `Watch (${primaryGuard})`
-                : "Watch Closely";
+            primaryGuard
+              ? `Watch (${primaryGuard})`
+              : "Watch Closely";
 
           return (
             <div

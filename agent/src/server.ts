@@ -659,23 +659,29 @@ app.post("/api/demo/restore-pool", async (req, res) => {
 
     let restoreTxHash: string | undefined;
     let restoreEtherscanUrl: string | undefined;
+    let restoredAmount = 0;
+    let sourceTreasury: string | undefined;
     if (staker.isConfigured()) {
-      await staker.clearSimulatedDebt(targetPool);
-    }
-    if (staker.isConfigured() && Number.isFinite(restoreAmount) && restoreAmount > 0) {
-      const restored = await staker.restoreDemoPoolLiquidity(targetPool, restoreAmount);
+      const restored = await staker.restoreDemoPoolLiquidity(
+        targetPool,
+        Number.isFinite(restoreAmount) && restoreAmount > 0 ? restoreAmount : undefined
+      );
       if (restored) {
         restoreTxHash = restored.txHash;
         restoreEtherscanUrl = restored.etherscanUrl;
+        restoredAmount = restored.restoredAmount;
+        sourceTreasury = restored.sourceTreasury;
       }
     }
 
     detector.resetPoolTelemetry(targetPool.poolId);
-    const refreshedState = await monitor.scanNow("Restored demo pool liquidity & cleared cooldown", caller);
+    const refreshedState = await monitor.scanNow("Restored demo pool liquidity from Treasury & cleared cooldown", caller);
 
     res.json({
       poolId: targetPool.poolId,
       poolName: targetPool.poolName,
+      restoredAmount,
+      sourceTreasury,
       restoreTxHash,
       restoreEtherscanUrl,
       state: refreshedState,

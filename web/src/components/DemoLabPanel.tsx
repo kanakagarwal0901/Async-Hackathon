@@ -144,6 +144,12 @@ export function DemoLabPanel({
   const [demoBusy, setDemoBusy] = useState<string | null>(null);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [exploitReport, setExploitReport] = useState<ExploitRescueReport | null>(null);
+  const [restoreReport, setRestoreReport] = useState<{
+    poolName: string;
+    restoredAmount: number;
+    sourceTreasury?: string;
+    restoreEtherscanUrl?: string;
+  } | null>(null);
   const [guardReport, setGuardReport] = useState<GuardVerifyReport | null>(null);
 
   const [splitSymbol, setSplitSymbol] = useState<string>("");
@@ -176,6 +182,7 @@ export function DemoLabPanel({
   const runAbnormalityDemo = async (poolId: string, mode: "TIER1_50" | "TIER3_100") => {
     setDemoBusy(`crash-${poolId}-${mode}`);
     setDemoError(null);
+    setRestoreReport(null);
     try {
       const res = await fetch(`${agentUrl}/api/demo/abnormality-rescue`, {
         method: "POST",
@@ -224,6 +231,12 @@ export function DemoLabPanel({
       }
       if (data.state) onApplyAgentState(data.state);
       if (exploitReport?.poolId === poolId) setExploitReport(null);
+      setRestoreReport({
+        poolName: String(data.poolName || "Pool"),
+        restoredAmount: Number(data.restoredAmount ?? 0),
+        sourceTreasury: data.sourceTreasury ? String(data.sourceTreasury) : undefined,
+        restoreEtherscanUrl: data.restoreEtherscanUrl ? String(data.restoreEtherscanUrl) : undefined,
+      });
     } catch (err) {
       setDemoError(err instanceof Error ? err.message : "Failed to restore pool");
     } finally {
@@ -485,7 +498,7 @@ export function DemoLabPanel({
                       disabled={demoBusy !== null || !agentOnline}
                       className="h-8 px-3.5 rounded-full mono-btn-secondary font-medium disabled:opacity-45"
                     >
-                      {demoBusy === crashKeyHalf ? "Draining 20%..." : "Fast Velocity (-20% -> 50% Exit)"}
+                      {demoBusy === crashKeyHalf ? "Draining 20%..." : "Fast Velocity (-20% -> 100% Rescue)"}
                     </button>
 
                     <button
@@ -495,7 +508,7 @@ export function DemoLabPanel({
                       className="h-8 px-3 rounded-full border border-[var(--border-strong)] text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 disabled:opacity-45"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      {demoBusy === restoreKey ? "Restoring..." : `Reset ${label}`}
+                      {demoBusy === restoreKey ? "Restoring from Treasury..." : `Restore ${label}`}
                     </button>
                   </div>
                 </div>
@@ -504,6 +517,32 @@ export function DemoLabPanel({
           })
         )}
       </div>
+
+      {/* Clear Treasury Restore Receipt */}
+      {restoreReport && (
+        <section className="mono-card rounded-2xl p-5 border-[var(--ok-border)] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[12px] font-semibold text-[var(--ok-text)]">
+              Pool Restored from Treasury · {restoreReport.poolName}
+            </div>
+            <div className="text-[15px] font-semibold text-[var(--text)] mt-0.5 tabular-nums">
+              {restoreReport.restoredAmount > 0
+                ? `Returned ${restoreReport.restoredAmount.toFixed(2)} mUSDC from Treasury ${restoreReport.sourceTreasury ? `${restoreReport.sourceTreasury.slice(0, 6)}...${restoreReport.sourceTreasury.slice(-4)}` : ""} back into pool & cleared cooldown.`
+                : "Simulated debt cleared & pool cooldown reset to Healthy."}
+            </div>
+          </div>
+          {restoreReport.restoreEtherscanUrl && (
+            <a
+              href={restoreReport.restoreEtherscanUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-[var(--text)] underline"
+            >
+              Restore Tx Etherscan <ArrowUpRight className="w-3.5 h-3.5" />
+            </a>
+          )}
+        </section>
+      )}
 
       {/* Clear On-Chain Rescue Receipt Right After Crashing Pool A or Pool B */}
       {exploitReport && (
