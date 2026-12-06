@@ -1530,10 +1530,6 @@ export default function SentinelYieldConsole() {
         connectedWallet={connectedWallet}
         onConnectWallet={() => void connectBrowserWallet()}
         onDisconnectWallet={() => void disconnectBrowserWallet()}
-        sepoliaAccount={connectedWallet ? sepoliaAccount : ""}
-        sepoliaBalance={connectedWallet ? sepoliaBalance : null}
-        hederaAccount={hederaAccount}
-        hederaBalance={hederaBalance}
         agentOnline={agentOnline}
         loadingPools={loadingPools}
         onRefreshRates={() => void syncLivePools(true)}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, LogOut, Menu, Moon, RefreshCw, Sun, Wallet, X } from "lucide-react";
+import { LogOut, Menu, Moon, RefreshCw, Sun, Wallet, X } from "lucide-react";
 import type { WorkspaceTab } from "@/types/sentinel";
 
 interface AppleNavProps {
@@ -10,10 +10,6 @@ interface AppleNavProps {
   connectedWallet: string | null;
   onConnectWallet: () => void;
   onDisconnectWallet: () => void;
-  sepoliaAccount: string;
-  sepoliaBalance: string | null;
-  hederaAccount: string;
-  hederaBalance: string | null;
   agentOnline: boolean;
   loadingPools: boolean;
   onRefreshRates: () => void;
@@ -35,10 +31,6 @@ export function AppleNav({
   connectedWallet,
   onConnectWallet,
   onDisconnectWallet,
-  sepoliaAccount,
-  sepoliaBalance,
-  hederaAccount,
-  hederaBalance,
   agentOnline,
   loadingPools,
   onRefreshRates,
@@ -126,33 +118,8 @@ export function AppleNav({
           })}
         </nav>
 
-        {/* Right Wallet, Theme Switch, and Refresh */}
+        {/* Right Wallet, Refresh, and Theme Switch */}
         <div className="hidden sm:flex items-center gap-2 shrink-0">
-          {sepoliaAccount && (
-            <a
-              href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full mono-btn-secondary text-[12px] tabular-nums whitespace-nowrap"
-              title="View Ethereum Sepolia wallet"
-            >
-              <span>ETH: {sepoliaBalance ?? "..."}</span>
-              <ArrowUpRight className="w-3 h-3 text-[var(--faint)]" />
-            </a>
-          )}
-          {hederaAccount && (
-            <a
-              href={`https://hashscan.io/testnet/account/${hederaAccount}`}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full mono-btn-secondary text-[12px] tabular-nums whitespace-nowrap"
-              title="View Hedera wallet"
-            >
-              <span>HBAR: {hederaBalance ?? "..."}</span>
-              <ArrowUpRight className="w-3 h-3 text-[var(--faint)]" />
-            </a>
-          )}
-
           {connectedWallet ? (
             <div className="inline-flex items-center gap-1.5 shrink-0">
               <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full mono-btn-primary text-[12px] font-medium whitespace-nowrap tabular-nums">
@@ -318,16 +285,6 @@ export function AppleNav({
                 <LogOut className="w-3 h-3" />
                 Disconnect Wallet
               </button>
-            )}
-            {hederaAccount && (
-              <a
-                href={`https://hashscan.io/testnet/account/${hederaAccount}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[var(--text)]"
-              >
-                Hedera: {hederaBalance ?? "..."} HBAR <ArrowUpRight className="w-3 h-3" />
-              </a>
             )}
           </div>
         </div>
