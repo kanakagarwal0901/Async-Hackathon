@@ -140,17 +140,21 @@ export function getTreasuryAddress(): Address | null {
   return getAgentSepoliaAddress();
 }
 
+function createSepoliaBatchClient(sepoliaRpcUrl: string) {
+  return createPublicClient({
+    chain: sepolia,
+    batch: { multicall: { wait: 25, batchSize: 1024 } },
+    transport: http(sepoliaRpcUrl, { batch: { wait: 20 }, timeout: 10_000 }),
+  });
+}
+
 async function discoverAaveV3Sepolia(
-  sepoliaRpcUrl: string,
+  client: ReturnType<typeof createSepoliaBatchClient>,
   agentAddress: Address | null
 ): Promise<{
   poolAddress: Address;
   pools: PoolSnapshot[];
 }> {
-  const client = createPublicClient({
-    chain: sepolia,
-    transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
-  });
 
   const [poolAddress, dataProviderAddress, oracleAddress, blockNumberRaw] = await Promise.all([
     client.readContract({
@@ -308,13 +312,9 @@ async function discoverAaveV3Sepolia(
 }
 
 async function discoverCompoundV3Sepolia(
-  sepoliaRpcUrl: string,
+  client: ReturnType<typeof createSepoliaBatchClient>,
   agentAddress: Address | null
 ): Promise<PoolSnapshot[]> {
-  const client = createPublicClient({
-    chain: sepolia,
-    transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
-  });
 
   const comet = PROTOCOL_REGISTRIES.compoundV3Sepolia.cUsdcComet;
   const [utilRaw, totalSupRaw, totalBorRaw, dec, baseToken, userBalRaw] = await Promise.all([
@@ -387,7 +387,8 @@ async function discoverBonzoHederaTestnet(): Promise<PoolSnapshot[]> {
   const client = createPublicClient({
     chain: hederaTestnetChain,
     transport: http(process.env.HEDERA_RPC_URL || "https://testnet.hashio.io/api", {
-      timeout: 12_000,
+      batch: { wait: 25 },
+      timeout: 6_000,
     }),
   });
 
@@ -450,13 +451,9 @@ async function discoverBonzoHederaTestnet(): Promise<PoolSnapshot[]> {
 }
 
 async function discoverGuardedYieldPoolsSepolia(
-  sepoliaRpcUrl: string,
+  client: ReturnType<typeof createSepoliaBatchClient>,
   agentAddress: Address | null
 ): Promise<PoolSnapshot[]> {
-  const client = createPublicClient({
-    chain: sepolia,
-    transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
-  });
 
   const poolAddrs = [
     process.env.YIELD_POOL_A_ADDRESS?.trim() || PROTOCOL_REGISTRIES.guardedPoolsSepolia.poolA,
@@ -565,16 +562,13 @@ export async function discoverAllOnChainPools(
   const targetCaller = callerAddress ?? null;
   const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || null;
 
-  const sepoliaClient = createPublicClient({
-    chain: sepolia,
-    transport: http(sepoliaRpcUrl, { timeout: 10_000 }),
-  });
+  const sepoliaClient = createSepoliaBatchClient(sepoliaRpcUrl);
 
   const [aaveRes, compRes, bonzoRes, guardedRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
-    discoverAaveV3Sepolia(sepoliaRpcUrl, targetCaller),
-    discoverCompoundV3Sepolia(sepoliaRpcUrl, targetCaller),
+    discoverAaveV3Sepolia(sepoliaClient, targetCaller),
+    discoverCompoundV3Sepolia(sepoliaClient, targetCaller),
     discoverBonzoHederaTestnet(),
-    discoverGuardedYieldPoolsSepolia(sepoliaRpcUrl, targetCaller),
+    discoverGuardedYieldPoolsSepolia(sepoliaClient, targetCaller),
     agentSepoliaAddress ? sepoliaClient.getBalance({ address: agentSepoliaAddress }) : Promise.resolve(null),
     agentHederaAccountId
       ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {

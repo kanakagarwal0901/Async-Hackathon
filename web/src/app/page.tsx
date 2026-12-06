@@ -312,13 +312,12 @@ export default function SentinelYieldConsole() {
   const syncLivePools = useCallback(
     async (forceAgentScan = false, callerOverride?: string) => {
       const targetCaller = callerOverride !== undefined ? callerOverride : activeCaller;
-      const callerQuery = targetCaller ? `&caller=${encodeURIComponent(targetCaller)}` : "";
       const liveQuery = targetCaller ? `?caller=${encodeURIComponent(targetCaller)}` : "";
 
       try {
         const agentEndpoint = forceAgentScan
           ? `${AGENT_URL}/api/monitor/scan`
-          : `${AGENT_URL}/api/pools/discover?fresh=1${callerQuery}`;
+          : `${AGENT_URL}/api/pools/discover${liveQuery}`;
         const agentRes = await fetch(agentEndpoint, {
           method: forceAgentScan ? "POST" : "GET",
           cache: "no-store",
