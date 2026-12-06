@@ -371,12 +371,14 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
       if (remainingReq <= 0) break;
       const directHeld = pool.directStaked ?? 0;
       if (directHeld > 0) {
-        if (pool.protocol === "Aave V3" && staker.isConfigured()) {
+        if ((pool.protocol === "Aave V3" || pool.protocol === "GuardedYieldPool") && staker.isConfigured()) {
+          const takeAmt = Number.isFinite(remainingReq) ? Math.min(remainingReq, directHeld) : undefined;
           const dRes = await staker.rescueDelegatedCallerPosition(
             pool,
             caller,
             "AI Autopilot Withdraw Settlement",
-            100
+            100,
+            takeAmt
           );
           if (dRes.withdrew) {
             if (Number.isFinite(remainingReq)) remainingReq = Math.max(0, remainingReq - dRes.amountWithdrawn);
@@ -400,12 +402,19 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
             withdrawals.push({ ...dRes, audit });
             continue;
           }
-          const prep = await staker.prepareWithdrawForCaller(pool, caller);
+          const prep = await staker.prepareWithdrawForCaller(pool, caller, takeAmt);
           if (prep.txRequest) {
             fallbackTxRequests.push(prep.txRequest as unknown as Record<string, unknown>);
           }
         }
       }
+    }
+
+    if (withdrawals.length === 0 && fallbackTxRequests.length === 0) {
+      res.status(400).json({
+        error: `Could not settle or build a withdraw transaction for ${symbolRaw}. Try refreshing pools or checking pool liquidity.`,
+      });
+      return;
     }
 
     const refreshedState = await monitor.scanNow("Post-withdraw live balance verification", caller);
@@ -780,7 +789,12 @@ app.post("/api/withdraw/prepare", async (req, res) => {
       return;
     }
 
-    const prepared = await staker.prepareWithdrawForCaller(targetPool, caller);
+    const reqAmt = Number(req.body?.amount);
+    const prepared = await staker.prepareWithdrawForCaller(
+      targetPool,
+      caller,
+      Number.isFinite(reqAmt) && reqAmt > 0 ? reqAmt : undefined
+    );
     if (!prepared.txRequest) {
       res.status(400).json({
         error: `Caller ${caller} holds 0 staked ${targetPool.symbol} in ${targetPool.poolName}.`,

@@ -998,6 +998,21 @@ export default function SentinelYieldConsole() {
   };
 
   const handleWithdrawPool = async (poolId?: string) => {
+    if (connectedWallet && !poolId) {
+      await handleAutopilotWithdraw("ALL");
+      return;
+    }
+    const targetPool = poolId ? pools.find((p) => p.poolId === poolId) : undefined;
+    if (
+      connectedWallet &&
+      targetPool &&
+      (targetPool.autopilotDeployed ?? 0) + (targetPool.autopilotStandby ?? 0) > 0 &&
+      (targetPool.directStaked ?? 0) === 0
+    ) {
+      await handleAutopilotWithdraw(targetPool.symbol);
+      return;
+    }
+
     setBusyAction(poolId ? `withdraw-${poolId}` : "withdraw-all");
     setActionBanner(null);
     try {
@@ -1296,8 +1311,14 @@ export default function SentinelYieldConsole() {
         setActionBanner({
           tone: "success",
           title: `Withdrew ${symbol} to Your MetaMask`,
-          detail: "Completed legacy Aave withdrawal straight to your wallet.",
+          detail: "Completed direct pool withdrawal straight to your wallet.",
           etherscanUrl: `https://sepolia.etherscan.io/tx/${lastFallbackHash}`,
+        });
+      } else {
+        setActionBanner({
+          tone: "error",
+          title: "Withdrawal Could Not Execute",
+          detail: "No transaction was returned for this position. Please refresh pools and try again.",
         });
       }
     } catch (err) {

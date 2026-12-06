@@ -313,12 +313,13 @@ export class RealPoolStaker {
   }
 
   /**
-   * Executes a real on-chain withdraw() on Aave V3 or GuardedYieldPool (partial 50% or full 100%).
+   * Executes a real on-chain withdraw() on Aave V3 or GuardedYieldPool (partial 50%, exact amount, or full 100%).
    */
   public async withdrawFromPoolOnChain(
     pool: PoolSnapshot,
     reason = "Monitor-triggered exit",
-    withdrawPct: 50 | 100 = 100
+    withdrawPct: 50 | 100 = 100,
+    exactAssetAmount?: number
   ): Promise<WithdrawExecutionResult> {
     if (pool.protocol === "GuardedYieldPool") {
       const { account, publicClient, walletClient } = this.getSigner();
@@ -348,9 +349,21 @@ export class RealPoolStaker {
           detail: `Held 0 shares in ${pool.poolName}; nothing to withdraw.`,
         };
       }
-      const targetRaw =
-        withdrawPct >= 100 ? redeemableRaw : (redeemableRaw * BigInt(withdrawPct)) / 100n;
-      const canNormalWithdraw = targetRaw <= availRaw && withdrawPct < 100;
+      const hasExact =
+        exactAssetAmount !== undefined &&
+        Number.isFinite(exactAssetAmount) &&
+        exactAssetAmount > 0;
+      const requestedRaw = hasExact
+        ? parseUnits(exactAssetAmount.toFixed(decimals), decimals)
+        : 0n;
+      const isPartialExact = hasExact && requestedRaw > 0n && requestedRaw < redeemableRaw;
+      const targetRaw = isPartialExact
+        ? requestedRaw
+        : withdrawPct >= 100
+          ? redeemableRaw
+          : (redeemableRaw * BigInt(withdrawPct)) / 100n;
+      const canNormalWithdraw =
+        targetRaw > 0n && targetRaw <= availRaw && (isPartialExact || withdrawPct < 100);
       const expectedRaw = targetRaw <= availRaw ? targetRaw : availRaw;
       const expectedHuman = Number(formatUnits(expectedRaw, decimals));
       const withdrawTxHash = canNormalWithdraw
@@ -379,7 +392,7 @@ export class RealPoolStaker {
         amountWithdrawn: expectedHuman,
         withdrawTxHash,
         etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
-        detail: `${reason} (${withdrawPct}%): Rescued ${expectedHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
+        detail: `${reason}${isPartialExact ? "" : ` (${withdrawPct}%)`}: Withdrew ${expectedHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
       };
     }
 
@@ -416,10 +429,22 @@ export class RealPoolStaker {
       };
     }
 
-    const rawTarget =
-      withdrawPct >= 100 ? maxUint256 : (stakedBalRaw * BigInt(withdrawPct)) / 100n;
-    const expectedHuman =
-      withdrawPct >= 100
+    const hasExact =
+      exactAssetAmount !== undefined &&
+      Number.isFinite(exactAssetAmount) &&
+      exactAssetAmount > 0;
+    const requestedRaw = hasExact
+      ? parseUnits(exactAssetAmount.toFixed(decimals), decimals)
+      : 0n;
+    const isPartialExact = hasExact && requestedRaw > 0n && requestedRaw < stakedBalRaw;
+    const rawTarget = isPartialExact
+      ? requestedRaw
+      : withdrawPct >= 100
+        ? maxUint256
+        : (stakedBalRaw * BigInt(withdrawPct)) / 100n;
+    const expectedHuman = isPartialExact
+      ? Number(formatUnits(requestedRaw, decimals))
+      : withdrawPct >= 100
         ? Number(formatUnits(stakedBalRaw, decimals))
         : Number(formatUnits(rawTarget, decimals));
 
@@ -604,11 +629,13 @@ export class RealPoolStaker {
   }
 
   /**
-   * Builds an unsigned Sepolia Pool.withdraw() transaction for ANY calling user wallet.
+   * Builds unsigned Sepolia withdraw/emergencyWithdraw calldata so ANY calling user wallet
+   * can exit direct positions on Aave V3 or GuardedYieldPool on-chain.
    */
   public async prepareWithdrawForCaller(
     pool: PoolSnapshot,
-    callerAddress: Address
+    callerAddress: Address,
+    requestedAmount?: number
   ): Promise<{
     chainId: number;
     callerAddress: Address;
@@ -618,11 +645,74 @@ export class RealPoolStaker {
     stakedAmount: number;
     txRequest: CallerTxRequest | null;
   }> {
+    const publicClient = this.getPublicClient();
+    const decimals = pool.decimals ?? 18;
+
+    if (pool.protocol === "GuardedYieldPool") {
+      const poolAddress = pool.address as Address;
+      const [redeemableRaw, availRaw] = await Promise.all([
+        publicClient.readContract({
+          address: poolAddress,
+          abi: GUARDED_POOL_ABI,
+          functionName: "previewRedeem",
+          args: [callerAddress],
+        }),
+        publicClient.readContract({
+          address: poolAddress,
+          abi: GUARDED_POOL_ABI,
+          functionName: "availableLiquidity",
+        }),
+      ]);
+      const stakedAmount = Number(formatUnits(redeemableRaw, decimals));
+      if (redeemableRaw === 0n) {
+        return {
+          chainId: sepolia.id,
+          callerAddress,
+          poolId: pool.poolId,
+          poolName: pool.poolName,
+          symbol: pool.symbol ?? "mUSDC",
+          stakedAmount: 0,
+          txRequest: null,
+        };
+      }
+      const hasExact =
+        requestedAmount !== undefined &&
+        Number.isFinite(requestedAmount) &&
+        requestedAmount > 0;
+      const reqRaw = hasExact ? parseUnits(requestedAmount.toFixed(decimals), decimals) : 0n;
+      const isPartial = hasExact && reqRaw > 0n && reqRaw < redeemableRaw && reqRaw <= availRaw;
+      const payoutRaw = isPartial ? reqRaw : redeemableRaw <= availRaw ? redeemableRaw : availRaw;
+      const payoutHuman = Number(formatUnits(payoutRaw, decimals));
+
+      return {
+        chainId: sepolia.id,
+        callerAddress,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        symbol: pool.symbol ?? "mUSDC",
+        stakedAmount: payoutHuman,
+        txRequest: {
+          step: "WITHDRAW",
+          label: `Withdraw ${payoutHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
+          to: poolAddress,
+          data: isPartial
+            ? encodeFunctionData({
+                abi: GUARDED_POOL_ABI,
+                functionName: "withdraw",
+                args: [reqRaw],
+              })
+            : encodeFunctionData({
+                abi: GUARDED_POOL_ABI,
+                functionName: "emergencyWithdraw",
+              }),
+          valueHex: "0x0",
+        },
+      };
+    }
+
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       throw new Error(`Withdraw preparation unsupported for ${pool.protocol ?? pool.chain}.`);
     }
-    const publicClient = this.getPublicClient();
-    const decimals = pool.decimals ?? 18;
     const bal = await publicClient.readContract({
       address: pool.aTokenAddress as Address,
       abi: ERC20_ABI,
@@ -641,6 +731,13 @@ export class RealPoolStaker {
         txRequest: null,
       };
     }
+    const hasExact =
+      requestedAmount !== undefined &&
+      Number.isFinite(requestedAmount) &&
+      requestedAmount > 0;
+    const reqRaw = hasExact ? parseUnits(requestedAmount.toFixed(decimals), decimals) : 0n;
+    const isPartial = hasExact && reqRaw > 0n && reqRaw < bal;
+    const withdrawHuman = isPartial ? Number(formatUnits(reqRaw, decimals)) : stakedAmount;
 
     return {
       chainId: sepolia.id,
@@ -648,15 +745,15 @@ export class RealPoolStaker {
       poolId: pool.poolId,
       poolName: pool.poolName,
       symbol: pool.symbol ?? "",
-      stakedAmount,
+      stakedAmount: withdrawHuman,
       txRequest: {
         step: "WITHDRAW",
-        label: `Withdraw ${stakedAmount.toFixed(4)} ${pool.symbol} from ${pool.poolName} to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
+        label: `Withdraw ${withdrawHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}`,
         to: pool.address as Address,
         data: encodeFunctionData({
           abi: AAVE_POOL_ABI,
           functionName: "withdraw",
-          args: [pool.tokenAddress as Address, maxUint256, callerAddress],
+          args: [pool.tokenAddress as Address, isPartial ? reqRaw : maxUint256, callerAddress],
         }),
         valueHex: "0x0",
       },
@@ -671,11 +768,12 @@ export class RealPoolStaker {
     pool: PoolSnapshot,
     callerAddress: Address,
     reason = "Monitor-triggered emergency exit",
-    withdrawPct: 50 | 100 = 100
+    withdrawPct: 50 | 100 = 100,
+    exactAssetAmount?: number
   ): Promise<WithdrawExecutionResult> {
     const { account, publicClient, walletClient } = this.getSigner();
     if (callerAddress.toLowerCase() === account.address.toLowerCase()) {
-      return this.withdrawFromPoolOnChain(pool, reason, withdrawPct);
+      return this.withdrawFromPoolOnChain(pool, reason, withdrawPct, exactAssetAmount);
     }
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       return {
