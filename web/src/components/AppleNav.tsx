@@ -26,6 +26,7 @@ const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "vaults", label: "All Vaults" },
   { id: "safety", label: "Safety & Proofs" },
+  { id: "demo", label: "Live Demo" },
 ];
 
 export function AppleNav({
@@ -270,7 +271,7 @@ export function AppleNav({
       {/* Tablet & Mobile Navigation Drawer */}
       {mobileOpen && (
         <div className="lg:hidden border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-4 space-y-3 anim-rise">
-          <nav aria-label="Mobile sections" className="grid grid-cols-3 gap-2">
+          <nav aria-label="Mobile sections" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (

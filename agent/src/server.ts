@@ -464,6 +464,228 @@ app.post("/api/autopilot/faucet", async (req, res) => {
 });
 
 /**
+ * LIVE JUDGE DEMO ENDPOINT: Ensures a real stake exists in GuardedYieldPool B (or A), executes a real
+ * on-chain `simulateExploitDrain` transaction on Sepolia, then runs the continuous Anomaly Detector
+ * + Autopilot Guardian which ACTUALLY executes emergencyWithdraw/withdraw on-chain and logs Hedera proof!
+ */
+app.post("/api/demo/abnormality-rescue", async (req, res) => {
+  try {
+    if (!staker.isConfigured()) {
+      res.status(400).json({ error: "SEPOLIA_PRIVATE_KEY is required in agent/.env for live on-chain exploit rescue." });
+      return;
+    }
+
+    const mode = req.body?.mode === "TIER1_50" ? "TIER1_50" : "TIER3_100";
+    const drainBps = mode === "TIER1_50" ? 2000 : 6000;
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+
+    let state = await monitor.scanNow("Demo pre-check scan", caller);
+    let targetPool = requestedPoolId
+      ? state.discovery.pools.find((p) => p.poolId === requestedPoolId)
+      : state.discovery.pools.find((p) => p.poolId.startsWith("guarded-sepolia-b")) ||
+        state.discovery.pools.find((p) => p.protocol === "GuardedYieldPool");
+
+    if (!targetPool) {
+      res.status(404).json({ error: "No GuardedYieldPool testnet target found on Sepolia." });
+      return;
+    }
+
+    // If pool was blacklisted from an earlier demo run & still has liquid cash, reset its telemetry for fresh test
+    if (detector.isBlacklisted(targetPool.poolId) && targetPool.availableLiquidity > 100) {
+      detector.resetPoolTelemetry(targetPool.poolId);
+      state = await monitor.scanNow("Reset demo telemetry baseline", caller);
+      targetPool = state.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
+    }
+
+    let demoStakeTxHash: string | undefined;
+    let demoStakeEtherscanUrl: string | undefined;
+    const activeBalance = (targetPool.userStaked ?? 0) + (targetPool.autopilotDeployed ?? 0);
+    if (activeBalance < 10) {
+      const stakeRes = await staker.stakeInPoolOnChain(targetPool, 250);
+      demoStakeTxHash = stakeRes.supplyTxHash;
+      demoStakeEtherscanUrl = stakeRes.etherscanUrl;
+    }
+
+    // Capture healthy pre-exploit baseline
+    const baselineScan = await monitor.scanNow("Demo healthy baseline snapshot", caller);
+    const baselinePool =
+      baselineScan.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
+
+    // 1. Fire REAL on-chain exploit drain on Sepolia
+    const drain = await staker.triggerDemoExploitDrain(baselinePool, drainBps);
+
+    // 2. Run real-time anomaly scan -> detector triggers -> agent ACTUALLY rescues on-chain!
+    const postScan = await monitor.scanNow(
+      `Live Abnormality Detected (${mode === "TIER1_50" ? "-20% Fast Velocity" : "-60% Catastrophe Drain"})`,
+      caller
+    );
+
+    const postEval = postScan.evaluations.find((e) => e.poolId === baselinePool.poolId);
+    res.json({
+      mode,
+      drainBps,
+      poolId: baselinePool.poolId,
+      poolName: baselinePool.poolName,
+      demoStakeTxHash,
+      demoStakeEtherscanUrl,
+      drainTxHash: drain.txHash,
+      drainEtherscanUrl: drain.etherscanUrl,
+      liquidityBefore: drain.liquidityBefore,
+      liquidityAfter: drain.liquidityAfter,
+      drainedAmount: drain.drainedAmount,
+      evaluation: postEval,
+      autoExits: postScan.autoExits,
+      state: postScan,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Live abnormality rescue test failed",
+    });
+  }
+});
+
+/**
+ * Restores a drained GuardedYieldPool's liquidity & resets its blacklist telemetry cleanly for repeat demos.
+ */
+app.post("/api/demo/restore-pool", async (req, res) => {
+  try {
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
+    const restoreAmount = Number(req.body?.restoreAmount);
+
+    const pre = await monitor.scanNow("Lookup demo pool for restore", caller);
+    const targetPool = requestedPoolId
+      ? pre.discovery.pools.find((p) => p.poolId === requestedPoolId)
+      : pre.discovery.pools.find((p) => p.poolId.startsWith("guarded-sepolia-b")) ||
+        pre.discovery.pools.find((p) => p.protocol === "GuardedYieldPool");
+
+    if (!targetPool) {
+      res.status(404).json({ error: "Demo pool not found." });
+      return;
+    }
+
+    let restoreTxHash: string | undefined;
+    let restoreEtherscanUrl: string | undefined;
+    if (staker.isConfigured() && Number.isFinite(restoreAmount) && restoreAmount > 0) {
+      const stakeRes = await staker.stakeInPoolOnChain(targetPool, restoreAmount);
+      restoreTxHash = stakeRes.supplyTxHash;
+      restoreEtherscanUrl = stakeRes.etherscanUrl;
+    }
+
+    detector.resetPoolTelemetry(targetPool.poolId);
+    const refreshedState = await monitor.scanNow("Restored demo pool liquidity & cleared cooldown", caller);
+
+    res.json({
+      poolId: targetPool.poolId,
+      poolName: targetPool.poolName,
+      restoreTxHash,
+      restoreEtherscanUrl,
+      state: refreshedState,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to restore demo pool",
+    });
+  }
+});
+
+/**
+ * Runs a live check of all 5 risk-guard engine rules against current policy + live Sepolia pools.
+ */
+app.post("/api/demo/verify-guards", (_req, res) => {
+  const sandbox = new PoolAnomalyDetector(detector.getPolicy());
+  const now = Date.now();
+  const base = {
+    poolId: "sandbox-verify",
+    poolName: "Guard Verifier Pool",
+    chain: "sepolia",
+    address: "0x0000000000000000000000000000000000000001",
+    utilizationBps: 5000,
+    apyBps: 800,
+    availableLiquidity: 100_000,
+    totalAssets: 200_000,
+    oraclePriceUsd: 1.0,
+    referenceFeedPriceUsd: 1.0,
+    timestampMs: now - 60_000,
+    blockNumber: 100,
+  };
+  sandbox.evaluate(base);
+
+  const tier1 = new PoolAnomalyDetector(detector.getPolicy());
+  tier1.evaluate(base);
+  const t1Result = tier1.evaluate({
+    ...base,
+    availableLiquidity: 80_000,
+    totalAssets: 160_000,
+    utilizationBps: 6000,
+    timestampMs: now,
+    blockNumber: 104,
+  });
+
+  const tier2 = new PoolAnomalyDetector(detector.getPolicy());
+  tier2.evaluate({ ...base, timestampMs: now - 8 * 60_000 });
+  const t2Result = tier2.evaluate({
+    ...base,
+    availableLiquidity: 65_000,
+    totalAssets: 130_000,
+    utilizationBps: 7000,
+    timestampMs: now,
+    blockNumber: 140,
+  });
+
+  const tier3 = new PoolAnomalyDetector(detector.getPolicy());
+  tier3.evaluate({ ...base, timestampMs: now - 5 * 60_000 });
+  const t3Result = tier3.evaluate({
+    ...base,
+    availableLiquidity: 40_000,
+    totalAssets: 80_000,
+    timestampMs: now,
+    blockNumber: 120,
+  });
+
+  const guard4 = new PoolAnomalyDetector(detector.getPolicy());
+  const g4Result = guard4.evaluate({
+    ...base,
+    utilizationBps: detector.getPolicy().maxUtilizationBps + 300,
+    timestampMs: now,
+  });
+
+  const guard5 = new PoolAnomalyDetector(detector.getPolicy());
+  const g5Result = guard5.evaluate({
+    ...base,
+    oraclePriceUsd: 1.08,
+    referenceFeedPriceUsd: 1.0,
+    timestampMs: now,
+  });
+
+  const liveSnapshot = monitor.getSnapshotState();
+  const liveBlockedPools = liveSnapshot.discovery.pools
+    .map((p) => ({ pool: p, ev: liveSnapshot.evaluations.find((e) => e.poolId === p.poolId) }))
+    .filter((x) => x.ev?.shouldEmergencyWithdraw)
+    .map((x) => ({
+      poolId: x.pool.poolId,
+      poolName: x.pool.poolName,
+      protocol: x.pool.protocol,
+      utilizationPct: Number((x.pool.utilizationBps / 100).toFixed(2)),
+      guards: x.ev!.triggeredGuards,
+      reason: x.ev!.reason,
+    }));
+
+  res.json({
+    policy: detector.getPolicy(),
+    scenarios: [
+      { id: "TIER_1", label: "Tier 1: Fast Velocity Drop", ...t1Result },
+      { id: "TIER_2", label: "Tier 2: Sustained Drain", ...t2Result },
+      { id: "TIER_3", label: "Tier 3: Hard Catastrophe", ...t3Result },
+      { id: "GUARD_4", label: "Guard 4: Utilization Crunch", ...g4Result },
+      { id: "GUARD_5", label: "Guard 5: Oracle Deviation", ...g5Result },
+    ],
+    liveBlockedPools,
+  });
+});
+
+/**
  * Selects the best healthy pool and prepares unsigned Sepolia transactions so ANY calling
  * browser wallet (MetaMask / EIP-1193) can stake & enable autonomous anomaly exit directly.
  */

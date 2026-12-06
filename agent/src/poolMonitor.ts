@@ -48,6 +48,7 @@ export class PoolMonitorService {
   private monitoredSinceMap = new Map<string, number>();
   private events: MonitorEvent[] = [];
   private activeCallerAddress: Address | null = null;
+  private trackedCallers = new Map<string, Address>();
 
   constructor(
     detector: PoolAnomalyDetector,
@@ -114,6 +115,7 @@ export class PoolMonitorService {
   }> {
     if (callerAddress) {
       this.activeCallerAddress = callerAddress;
+      this.trackedCallers.set(callerAddress.toLowerCase(), callerAddress);
     }
     const targetCaller = callerAddress || this.activeCallerAddress;
 
@@ -135,11 +137,79 @@ export class PoolMonitorService {
         this.lastScanAtMs = Date.now();
 
         const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+        if (discovery.callerAddress) {
+          this.trackedCallers.set(
+            discovery.callerAddress.toLowerCase(),
+            discovery.callerAddress as Address
+          );
+        }
+        if (discovery.agentSepoliaAddress) {
+          this.trackedCallers.set(
+            discovery.agentSepoliaAddress.toLowerCase(),
+            discovery.agentSepoliaAddress as Address
+          );
+        }
+
         const stakedPools = discovery.pools.filter(
           (p) => (p.userStaked ?? 0) > 0 || (p.autopilotStandby ?? 0) > 0
         );
         const autoExits: WithdrawExecutionResult[] = [];
         const deployedStandbySymbols = new Set<string>();
+
+        // Also check any OTHER previously registered MetaMask callers on flagged pools so background scans rescue all users
+        const flaggedPools = discovery.pools.filter((p) => evalMap.get(p.poolId)?.shouldEmergencyWithdraw);
+        if (flaggedPools.length > 0 && this.autopilot?.isConfigured()) {
+          for (const [key, trackedAddr] of this.trackedCallers.entries()) {
+            if (discovery.callerAddress && key === discovery.callerAddress.toLowerCase()) continue;
+            for (const flagged of flaggedPools) {
+              const ev = evalMap.get(flagged.poolId);
+              if (!ev) continue;
+              const pct: 50 | 100 = ev.withdrawPct === 50 ? 50 : 100;
+              try {
+                const extraExit = await this.autopilot.emergencyExitPct({
+                  callerAddress: trackedAddr,
+                  pool: flagged,
+                  withdrawPct: pct,
+                  reason: `AI Autopilot Multi-Caller Guard [${ev.triggeredGuards.join("+")}]`,
+                });
+                if (extraExit.withdrew) {
+                  autoExits.push({
+                    onChain: true,
+                    withdrew: true,
+                    poolId: flagged.poolId,
+                    poolName: flagged.poolName,
+                    symbol: flagged.symbol ?? "",
+                    amountWithdrawn: extraExit.amountWithdrawn,
+                    withdrawTxHash: extraExit.txHash,
+                    etherscanUrl: extraExit.etherscanUrl,
+                    detail: extraExit.detail,
+                  });
+                  const audit = await this.hedera.logAuditEvent("AUTOPILOT_EMERGENCY_WITHDRAW", {
+                    callerAddress: trackedAddr,
+                    poolId: flagged.poolId,
+                    poolName: flagged.poolName,
+                    triggeredGuards: ev.triggeredGuards,
+                    withdrawPct: pct,
+                    amountWithdrawn: extraExit.amountWithdrawn,
+                    withdrawTxHash: extraExit.txHash,
+                  });
+                  this.pushEvent({
+                    type: "AUTO_EMERGENCY_EXIT",
+                    poolId: flagged.poolId,
+                    poolName: flagged.poolName,
+                    message: extraExit.detail,
+                    txHash: extraExit.txHash,
+                    etherscanUrl: extraExit.etherscanUrl,
+                    hcsSequenceNumber: audit.txId,
+                    hcsHashscanUrl: audit.hashscanUrl,
+                  });
+                }
+              } catch {
+                // non-fatal per caller
+              }
+            }
+          }
+        }
 
         for (const stakedPool of stakedPools) {
           if (!this.monitoredSinceMap.has(stakedPool.poolId)) {

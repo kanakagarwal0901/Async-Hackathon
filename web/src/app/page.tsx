@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { AppleNav } from "@/components/AppleNav";
 import { AppleProductTour } from "@/components/AppleProductTour";
+import { DemoLabPanel } from "@/components/DemoLabPanel";
 import { EnsGuardrailPanel } from "@/components/EnsGuardrailPanel";
 import { HederaLedgerPanel } from "@/components/HederaLedgerPanel";
 import { TvlVelocityChart } from "@/components/TvlVelocityChart";
@@ -144,6 +145,9 @@ export default function SentinelYieldConsole() {
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
   const [bloxchainAccount, setBloxchainAccount] = useState<string>(
     process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || ""
+  );
+  const [autopilotVaultAddress, setAutopilotVaultAddress] = useState<string | null>(
+    process.env.NEXT_PUBLIC_AUTOPILOT_VAULT_ADDRESS || null
   );
   const [enableAutoExitGuard, setEnableAutoExitGuard] = useState<boolean>(true);
 
@@ -406,6 +410,7 @@ export default function SentinelYieldConsole() {
       if (data.capabilities) setCapabilities(data.capabilities as AgentCapabilities);
       if (data.policy) setPolicy(data.policy as RiskPolicy);
       if (data.governedAccount) setBloxchainAccount(String(data.governedAccount));
+      if (data.autopilotVaultAddress) setAutopilotVaultAddress(String(data.autopilotVaultAddress));
       if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
       if (!connectedWalletRef.current && (data.activeCallerAddress || data.sepoliaAddress)) {
         setSepoliaAccount(String(data.activeCallerAddress || data.sepoliaAddress));
@@ -1428,8 +1433,8 @@ export default function SentinelYieldConsole() {
     }
   };
 
-  const handleResolveEns = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleResolveEns = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!ensInput.trim()) return;
     setEnsLoading(true);
     try {
@@ -2331,6 +2336,10 @@ export default function SentinelYieldConsole() {
                               <span className="font-semibold text-[var(--text)]">
                                 {pool.userStaked.toFixed(4)} {pool.symbol}
                               </span>
+                            ) : (pool.autopilotStandby ?? 0) > 0 ? (
+                              <span className="font-medium text-[var(--muted)]">
+                                {(pool.autopilotStandby ?? 0).toFixed(4)} {pool.symbol} (Standby)
+                              </span>
                             ) : (
                               <span className="text-[var(--faint)]">0</span>
                             )}
@@ -2485,12 +2494,54 @@ export default function SentinelYieldConsole() {
             />
           </div>
         )}
+
+        {/* LIVE DEMO LAB — Full End-to-End Judge Verification Console */}
+        {activeTab === "demo" && (
+          <DemoLabPanel
+            agentUrl={AGENT_URL}
+            agentOnline={agentOnline}
+            connectedWallet={connectedWallet}
+            autopilotVaultAddress={autopilotVaultAddress}
+            bloxchainAccount={bloxchainAccount}
+            sepoliaAccount={sepoliaAccount}
+            hederaAccount={hederaAccount}
+            pools={pools}
+            scanCount={scanCount}
+            policy={policy}
+            capabilities={capabilities}
+            blacklistedPools={blacklistedPools}
+            monitorEvents={monitorEvents}
+            pnlSummary={pnlSummary}
+            guardrailTrace={guardrailTrace}
+            ensInput={ensInput}
+            ensResult={ensResult}
+            ensLoading={ensLoading}
+            busyAction={busyAction}
+            onRefreshScan={() => syncLivePools(true)}
+            onApplyAgentState={applyAgentState}
+            onTestGuardrail={handleBloxchainTest}
+            onRunX402AutoPay={handleX402AutoPay}
+            onResolveEns={() => handleResolveEns()}
+            onMintTestTokens={handleMintTestTokens}
+            onFetchPnlLedger={fetchPnlLedger}
+          />
+        )}
       </main>
 
       <footer className="border-t border-[var(--border-subtle)] bg-[var(--surface)] mt-auto">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[var(--faint)]">
           <span>SentinelYield · Automated Yield &amp; Protection</span>
           <div className="flex flex-wrap items-center gap-4">
+            {autopilotVaultAddress && (
+              <a
+                href={`https://sepolia.etherscan.io/address/${autopilotVaultAddress}`}
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-[var(--text)] transition-colors"
+              >
+                Autopilot VaultV2
+              </a>
+            )}
             {sepoliaAccount && (
               <a
                 href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}

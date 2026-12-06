@@ -141,6 +141,11 @@ export class PoolAnomalyDetector {
     return this.blacklistedPools.delete(poolId);
   }
 
+  public resetPoolTelemetry(poolId: string): void {
+    this.history.delete(poolId);
+    this.blacklistedPools.delete(poolId);
+  }
+
   /**
    * Record a new snapshot and evaluate all 5 defense tiers against the pool's history.
    */

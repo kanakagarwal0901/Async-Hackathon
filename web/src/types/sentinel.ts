@@ -1,4 +1,4 @@
-export type WorkspaceTab = "overview" | "vaults" | "safety";
+export type WorkspaceTab = "overview" | "vaults" | "safety" | "demo";
 
 export type TriggeredGuardId =
   | "TIER_1_FAST_VELOCITY"

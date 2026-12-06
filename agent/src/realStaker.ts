@@ -36,6 +36,19 @@ const WETH_GATEWAY_ABI = parseAbi([
   "function depositETH(address pool, address onBehalfOf, uint16 referralCode) payable",
 ]);
 
+const GUARDED_POOL_ABI = parseAbi([
+  "function deposit(uint256 assets) returns (uint256 shares)",
+  "function withdraw(uint256 assets) returns (uint256 sharesBurned)",
+  "function emergencyWithdraw() returns (uint256 rescuedAssets)",
+  "function previewRedeem(address account) view returns (uint256)",
+  "function availableLiquidity() view returns (uint256)",
+  "function simulateExploitDrain(uint256 drainBps, address sink)",
+]);
+
+const MOCK_USDC_ABI = parseAbi([
+  "function faucet(address to, uint256 amount)",
+]);
+
 export interface StakeExecutionResult {
   onChain: boolean;
   poolId: string;
@@ -98,12 +111,87 @@ export class RealPoolStaker {
   }
 
   /**
-   * Stakes real testnet assets into the dynamically selected Aave V3 Sepolia pool.
+   * Stakes real testnet assets into the dynamically selected Sepolia pool (Aave V3 or GuardedYieldPool).
    */
   public async stakeInPoolOnChain(
     pool: PoolSnapshot,
     humanAmount = 500
   ): Promise<StakeExecutionResult> {
+    if (pool.protocol === "GuardedYieldPool" && pool.tokenAddress) {
+      const { account, publicClient, walletClient } = this.getSigner();
+      const decimals = pool.decimals ?? 6;
+      const poolAddress = pool.address as Address;
+      const tokenAddress = pool.tokenAddress as Address;
+      const rawAmount = parseUnits(humanAmount.toString(), decimals);
+
+      const walletBal = await publicClient.readContract({
+        address: tokenAddress,
+        abi: ERC20_ABI,
+        functionName: "balanceOf",
+        args: [account.address],
+      });
+      let faucetTxHash: Hex | undefined;
+      if (walletBal < rawAmount) {
+        const shortfall = rawAmount - walletBal;
+        faucetTxHash = await walletClient.writeContract({
+          address: tokenAddress,
+          abi: MOCK_USDC_ABI,
+          functionName: "faucet",
+          args: [account.address, shortfall],
+          account,
+          chain: sepolia,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: faucetTxHash });
+      }
+      const allowance = await publicClient.readContract({
+        address: tokenAddress,
+        abi: ERC20_ABI,
+        functionName: "allowance",
+        args: [account.address, poolAddress],
+      });
+      let approveTxHash: Hex | undefined;
+      if (allowance < rawAmount) {
+        approveTxHash = await walletClient.writeContract({
+          address: tokenAddress,
+          abi: ERC20_ABI,
+          functionName: "approve",
+          args: [poolAddress, rawAmount],
+          account,
+          chain: sepolia,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveTxHash });
+      }
+      const supplyTxHash = await walletClient.writeContract({
+        address: poolAddress,
+        abi: GUARDED_POOL_ABI,
+        functionName: "deposit",
+        args: [rawAmount],
+        account,
+        chain: sepolia,
+      });
+      await publicClient.waitForTransactionReceipt({ hash: supplyTxHash });
+      const newRedeem = await publicClient.readContract({
+        address: poolAddress,
+        abi: GUARDED_POOL_ABI,
+        functionName: "previewRedeem",
+        args: [account.address],
+      });
+      return {
+        onChain: true,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        protocol: pool.protocol,
+        symbol: pool.symbol ?? "mUSDC",
+        amountStaked: humanAmount,
+        updatedStakedBalance: Number(formatUnits(newRedeem, decimals)),
+        faucetTxHash,
+        approveTxHash,
+        supplyTxHash,
+        etherscanUrl: `https://sepolia.etherscan.io/tx/${supplyTxHash}`,
+        detail: `Deposited ${humanAmount} ${pool.symbol} into ${pool.poolName} on Sepolia.`,
+      };
+    }
+
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       throw new Error(
         `Pool ${pool.poolName} is on ${pool.protocol ?? pool.chain} and requires manual bridge/gas funding.`
@@ -225,13 +313,76 @@ export class RealPoolStaker {
   }
 
   /**
-   * Executes a real on-chain withdraw() on Aave V3 Sepolia to exit a staked position (partial 50% or full 100%).
+   * Executes a real on-chain withdraw() on Aave V3 or GuardedYieldPool (partial 50% or full 100%).
    */
   public async withdrawFromPoolOnChain(
     pool: PoolSnapshot,
     reason = "Monitor-triggered exit",
     withdrawPct: 50 | 100 = 100
   ): Promise<WithdrawExecutionResult> {
+    if (pool.protocol === "GuardedYieldPool") {
+      const { account, publicClient, walletClient } = this.getSigner();
+      const decimals = pool.decimals ?? 6;
+      const poolAddress = pool.address as Address;
+      const [redeemableRaw, availRaw] = await Promise.all([
+        publicClient.readContract({
+          address: poolAddress,
+          abi: GUARDED_POOL_ABI,
+          functionName: "previewRedeem",
+          args: [account.address],
+        }),
+        publicClient.readContract({
+          address: poolAddress,
+          abi: GUARDED_POOL_ABI,
+          functionName: "availableLiquidity",
+        }),
+      ]);
+      if (redeemableRaw === 0n) {
+        return {
+          onChain: true,
+          withdrew: false,
+          poolId: pool.poolId,
+          poolName: pool.poolName,
+          symbol: pool.symbol ?? "mUSDC",
+          amountWithdrawn: 0,
+          detail: `Held 0 shares in ${pool.poolName}; nothing to withdraw.`,
+        };
+      }
+      const targetRaw =
+        withdrawPct >= 100 ? redeemableRaw : (redeemableRaw * BigInt(withdrawPct)) / 100n;
+      const canNormalWithdraw = targetRaw <= availRaw && withdrawPct < 100;
+      const expectedRaw = targetRaw <= availRaw ? targetRaw : availRaw;
+      const expectedHuman = Number(formatUnits(expectedRaw, decimals));
+      const withdrawTxHash = canNormalWithdraw
+        ? await walletClient.writeContract({
+            address: poolAddress,
+            abi: GUARDED_POOL_ABI,
+            functionName: "withdraw",
+            args: [targetRaw],
+            account,
+            chain: sepolia,
+          })
+        : await walletClient.writeContract({
+            address: poolAddress,
+            abi: GUARDED_POOL_ABI,
+            functionName: "emergencyWithdraw",
+            account,
+            chain: sepolia,
+          });
+      await publicClient.waitForTransactionReceipt({ hash: withdrawTxHash });
+      return {
+        onChain: true,
+        withdrew: true,
+        poolId: pool.poolId,
+        poolName: pool.poolName,
+        symbol: pool.symbol ?? "mUSDC",
+        amountWithdrawn: expectedHuman,
+        withdrawTxHash,
+        etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
+        detail: `${reason} (${withdrawPct}%): Rescued ${expectedHuman.toFixed(4)} ${pool.symbol} from live ${pool.poolName}.`,
+      };
+    }
+
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       return {
         onChain: false,
@@ -522,6 +673,10 @@ export class RealPoolStaker {
     reason = "Monitor-triggered emergency exit",
     withdrawPct: 50 | 100 = 100
   ): Promise<WithdrawExecutionResult> {
+    const { account, publicClient, walletClient } = this.getSigner();
+    if (callerAddress.toLowerCase() === account.address.toLowerCase()) {
+      return this.withdrawFromPoolOnChain(pool, reason, withdrawPct);
+    }
     if (pool.protocol !== "Aave V3" || !pool.tokenAddress || !pool.aTokenAddress) {
       return {
         onChain: false,
@@ -532,10 +687,6 @@ export class RealPoolStaker {
         amountWithdrawn: 0,
         detail: `No delegated withdraw adapter for ${pool.protocol ?? pool.chain}.`,
       };
-    }
-    const { account, publicClient, walletClient } = this.getSigner();
-    if (callerAddress.toLowerCase() === account.address.toLowerCase()) {
-      return this.withdrawFromPoolOnChain(pool, reason, withdrawPct);
     }
 
     const decimals = pool.decimals ?? 18;
@@ -606,6 +757,61 @@ export class RealPoolStaker {
       withdrawTxHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${withdrawTxHash}`,
       detail: `${reason} (${withdrawPct}%): Autonomously rescued ${amountHuman.toFixed(4)} ${pool.symbol} from ${pool.poolName} directly back to caller ${callerAddress}.`,
+    };
+  }
+
+  /**
+   * Executes GuardedYieldPool.simulateExploitDrain(drainBps, signer) live on Sepolia so judges can
+   * witness genuine on-chain TVL collapse triggering Tier 1/2/3 auto-withdrawal.
+   */
+  public async triggerDemoExploitDrain(
+    pool: PoolSnapshot,
+    drainBps = 6000
+  ): Promise<{
+    txHash: Hex;
+    etherscanUrl: string;
+    liquidityBefore: number;
+    liquidityAfter: number;
+    drainedAmount: number;
+  }> {
+    if (pool.protocol !== "GuardedYieldPool") {
+      throw new Error("Live exploit drain test is only supported on GuardedYieldPool testnet contracts.");
+    }
+    const { account, publicClient, walletClient } = this.getSigner();
+    const decimals = pool.decimals ?? 6;
+    const poolAddress = pool.address as Address;
+
+    const beforeRaw = await publicClient.readContract({
+      address: poolAddress,
+      abi: GUARDED_POOL_ABI,
+      functionName: "availableLiquidity",
+    });
+
+    const clampedBps = BigInt(Math.max(100, Math.min(9500, Math.round(drainBps))));
+    const txHash = await walletClient.writeContract({
+      address: poolAddress,
+      abi: GUARDED_POOL_ABI,
+      functionName: "simulateExploitDrain",
+      args: [clampedBps, account.address],
+      account,
+      chain: sepolia,
+    });
+    await publicClient.waitForTransactionReceipt({ hash: txHash });
+
+    const afterRaw = await publicClient.readContract({
+      address: poolAddress,
+      abi: GUARDED_POOL_ABI,
+      functionName: "availableLiquidity",
+    });
+
+    const liquidityBefore = Number(formatUnits(beforeRaw, decimals));
+    const liquidityAfter = Number(formatUnits(afterRaw, decimals));
+    return {
+      txHash,
+      etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+      liquidityBefore,
+      liquidityAfter,
+      drainedAmount: Math.max(0, liquidityBefore - liquidityAfter),
     };
   }
 }
