@@ -142,7 +142,7 @@ export function TvlVelocityChart({
                         className={`block h-full transition-[width] duration-700 ease-out ${
                           fullnessPct > (maxUtilPct ?? 100) || isRisky
                             ? "bg-[var(--err-dot)]"
-                            : isWarning || fullnessPct >= 85
+                            : isWarning
                               ? "bg-[var(--fill)] opacity-75"
                               : "bg-[var(--fill)] opacity-55"
                         }`}

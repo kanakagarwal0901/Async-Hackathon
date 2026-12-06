@@ -83,11 +83,12 @@ export function AppleProductTour({
           </div>
           <div className="p-5 rounded-xl mono-subcard space-y-1.5">
             <div className="text-[14px] font-semibold text-[var(--text)]">
-              3. Fast 50% caution exit &amp; 100% emergency exit
+              3. Tiered caution exit &amp; full emergency exit
             </div>
             <p className="text-[13px] text-[var(--muted)]">
-              A sudden {fastDropLabel} drop in {fastWinLabel} minutes triggers a 50% caution exit.
-              A {rescueLabel} drop in {windowLabel} minutes exits 100% and logs proof on Hedera.
+              A sudden {fastDropLabel} drop in {fastWinLabel} minutes triggers a partial caution exit
+              before liquidity dries up. A {rescueLabel} drop in {windowLabel} minutes exits completely
+              and logs proof on Hedera.
             </p>
           </div>
         </div>

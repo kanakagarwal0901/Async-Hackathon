@@ -35,7 +35,15 @@ export class PoolMonitorService {
   private latestEvaluations: AnomalyEvaluation[] = [];
   private scanCount = 0;
   private lastScanAtMs: number | null = null;
-  private isScanning = false;
+  private inFlightScan: Promise<{
+    discovery: DiscoveryResult;
+    evaluations: AnomalyEvaluation[];
+    bestPool: ReturnType<PoolAnomalyDetector["selectBestPool"]>;
+    bestStakeablePool: ReturnType<PoolAnomalyDetector["selectBestPool"]>;
+    stakedPools: StakedPoolMonitorStatus[];
+    autoExits: WithdrawExecutionResult[];
+  }> | null = null;
+  private inFlightCaller: string | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private monitoredSinceMap = new Map<string, number>();
   private events: MonitorEvent[] = [];
@@ -110,206 +118,222 @@ export class PoolMonitorService {
     const targetCaller = callerAddress || this.activeCallerAddress;
 
     if (
-      this.isScanning &&
-      this.latestDiscovery &&
-      (!targetCaller || this.latestDiscovery.callerAddress?.toLowerCase() === targetCaller.toLowerCase())
+      this.inFlightScan &&
+      this.inFlightCaller === (targetCaller?.toLowerCase() ?? null)
     ) {
-      return this.getSnapshotState();
+      return this.inFlightScan;
     }
 
-    this.isScanning = true;
-    try {
-      const discovery = await discoverAllOnChainPools(targetCaller);
-      const evaluations = discovery.pools.map((p) => this.detector.evaluate(p));
+    const run = (async () => {
+      try {
+        const discovery = await discoverAllOnChainPools(targetCaller);
+        const evaluations = discovery.pools.map((p) => this.detector.evaluate(p));
 
-      this.latestDiscovery = discovery;
-      this.latestEvaluations = evaluations;
-      this.scanCount += 1;
-      this.lastScanAtMs = Date.now();
+        this.latestDiscovery = discovery;
+        this.latestEvaluations = evaluations;
+        this.scanCount += 1;
+        this.lastScanAtMs = Date.now();
 
-      const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
-      const stakedPools = discovery.pools.filter(
-        (p) => (p.userStaked ?? 0) > 0 || (p.autopilotStandby ?? 0) > 0
-      );
-      const autoExits: WithdrawExecutionResult[] = [];
+        const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
+        const stakedPools = discovery.pools.filter(
+          (p) => (p.userStaked ?? 0) > 0 || (p.autopilotStandby ?? 0) > 0
+        );
+        const autoExits: WithdrawExecutionResult[] = [];
+        const deployedStandbySymbols = new Set<string>();
 
-      for (const stakedPool of stakedPools) {
-        if (!this.monitoredSinceMap.has(stakedPool.poolId)) {
-          this.monitoredSinceMap.set(stakedPool.poolId, Date.now());
-        }
-        const ev = evalMap.get(stakedPool.poolId);
-
-        // Auto-deploy safe standby balance if pool is now healthy & open
-        if (
-          (stakedPool.autopilotStandby ?? 0) > 0 &&
-          ev &&
-          !ev.shouldEmergencyWithdraw &&
-          !ev.blacklisted &&
-          stakedPool.isActive !== false &&
-          !stakedPool.isFrozen &&
-          stakedPool.availableLiquidity > 0 &&
-          this.autopilot?.isConfigured() &&
-          discovery.callerAddress
-        ) {
-          try {
-            const dep = await this.autopilot.deployStandbyIfSafe({
-              callerAddress: discovery.callerAddress as Address,
-              pool: stakedPool,
-            });
-            if (dep?.deployed) {
-              const audit = await this.hedera.logAuditEvent("AUTOPILOT_STANDBY_DEPLOYED", {
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                amount: dep.amount,
-                txHash: dep.txHash,
-              });
-              this.pushEvent({
-                type: "STAKE",
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                message: `AI Autopilot auto-deployed ${dep.amount.toFixed(4)} ${stakedPool.symbol} standby into ${stakedPool.poolName}.`,
-                txHash: dep.txHash,
-                etherscanUrl: dep.etherscanUrl,
-                hcsSequenceNumber: audit.txId,
-                hcsHashscanUrl: audit.hashscanUrl,
-              });
-            }
-          } catch {
-            // keep standby safe and retry next scan
+        for (const stakedPool of stakedPools) {
+          if (!this.monitoredSinceMap.has(stakedPool.poolId)) {
+            this.monitoredSinceMap.set(stakedPool.poolId, Date.now());
           }
-        }
+          const ev = evalMap.get(stakedPool.poolId);
+          const symUpper = (stakedPool.symbol || "").toUpperCase();
 
-        if (ev && ev.shouldEmergencyWithdraw) {
-          this.pushEvent({
-            type: "ANOMALY_ALERT",
-            poolId: stakedPool.poolId,
-            poolName: stakedPool.poolName,
-            message: `[${ev.triggeredGuards.join(", ")}] Staked pool ${stakedPool.poolName}: ${ev.reason}`,
-          });
-
-          const targetWithdrawPct: 50 | 100 = ev.withdrawPct === 50 ? 50 : 100;
-          let withdrewOnChain = false;
-
-          // 1. Rescue SentinelAutopilotVault position automatically back to callerAddress
+          // Auto-deploy standby balance across optimal split if safe pool(s) open
           if (
-            (stakedPool.autopilotDeployed ?? 0) > 0 &&
+            (stakedPool.autopilotStandby ?? 0) > 0 &&
+            symUpper &&
+            !deployedStandbySymbols.has(symUpper) &&
             this.autopilot?.isConfigured() &&
             discovery.callerAddress
           ) {
-            const vExit = await this.autopilot.emergencyExitPct({
-              callerAddress: discovery.callerAddress as Address,
-              pool: stakedPool,
-              withdrawPct: targetWithdrawPct,
-              reason: `AI Autopilot Guard [${ev.triggeredGuards.join("+")}]`,
-            });
-            if (vExit.withdrew) {
-              withdrewOnChain = true;
-              autoExits.push({
-                onChain: true,
-                withdrew: true,
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                symbol: stakedPool.symbol ?? "",
-                amountWithdrawn: vExit.amountWithdrawn,
-                withdrawTxHash: vExit.txHash,
-                etherscanUrl: vExit.etherscanUrl,
-                detail: vExit.detail,
-              });
-              const audit = await this.hedera.logAuditEvent("AUTOPILOT_EMERGENCY_WITHDRAW", {
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                triggeredGuards: ev.triggeredGuards,
-                withdrawPct: targetWithdrawPct,
-                blacklisted: ev.blacklisted,
-                hcsAlertLevel: ev.hcsAlertLevel,
-                amountWithdrawn: vExit.amountWithdrawn,
-                withdrawTxHash: vExit.txHash,
-              });
-              this.pushEvent({
-                type: "AUTO_EMERGENCY_EXIT",
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                message: vExit.detail,
-                txHash: vExit.txHash,
-                etherscanUrl: vExit.etherscanUrl,
-                hcsSequenceNumber: audit.txId,
-                hcsHashscanUrl: audit.hashscanUrl,
-              });
-            }
-          }
-
-          // 2. Also rescue any direct delegated Aave aTokens held by callerAddress
-          if (
-            (stakedPool.directStaked ?? stakedPool.userStaked ?? 0) > 0 &&
-            this.staker.isConfigured() &&
-            discovery.callerAddress
-          ) {
-            const exitRes = await this.staker.rescueDelegatedCallerPosition(
-              stakedPool,
-              discovery.callerAddress as Address,
-              `Auto emergency exit [${ev.triggeredGuards.join("+")}]`,
-              targetWithdrawPct
+            deployedStandbySymbols.add(symUpper);
+            const matching = discovery.pools.filter(
+              (p) =>
+                p.chain === "sepolia" &&
+                (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool") &&
+                (p.symbol || "").toUpperCase() === symUpper
             );
-            autoExits.push(exitRes);
-            if (exitRes.withdrew) {
-              withdrewOnChain = true;
-              const audit = await this.hedera.logAuditEvent("AUTO_EMERGENCY_WITHDRAW", {
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                triggeredGuards: ev.triggeredGuards,
-                withdrawPct: targetWithdrawPct,
-                blacklisted: ev.blacklisted,
-                hcsAlertLevel: ev.hcsAlertLevel,
-                reason: ev.reason,
-                amountWithdrawn: exitRes.amountWithdrawn,
-                withdrawTxHash: exitRes.withdrawTxHash,
+            try {
+              const dep = await this.autopilot.deployStandbySplitIfSafe({
+                callerAddress: discovery.callerAddress as Address,
+                symbol: symUpper,
+                poolsForSymbol: matching,
+                evaluations,
+                policy: this.detector.getPolicy(),
               });
-              this.pushEvent({
-                type: "AUTO_EMERGENCY_EXIT",
-                poolId: stakedPool.poolId,
-                poolName: stakedPool.poolName,
-                message: exitRes.detail,
-                txHash: exitRes.withdrawTxHash,
-                etherscanUrl: exitRes.etherscanUrl,
-                hcsSequenceNumber: audit.txId,
-                hcsHashscanUrl: audit.hashscanUrl,
-              });
+              if (dep?.deployed) {
+                const audit = await this.hedera.logAuditEvent("AUTOPILOT_STANDBY_SPLIT_DEPLOYED", {
+                  symbol: symUpper,
+                  amount: dep.amount,
+                  strategy: dep.split.strategy,
+                  allocations: dep.split.allocations.map((a) => ({
+                    poolName: a.poolName,
+                    sharePct: a.sharePct,
+                    amount: a.amount,
+                  })),
+                  txHash: dep.txHash,
+                });
+                this.pushEvent({
+                  type: "STAKE",
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  message: dep.split.summary,
+                  txHash: dep.txHash,
+                  etherscanUrl: dep.etherscanUrl,
+                  hcsSequenceNumber: audit.txId,
+                  hcsHashscanUrl: audit.hashscanUrl,
+                });
+              }
+            } catch {
+              // keep standby safe and retry next scan
             }
           }
 
-          if (!withdrewOnChain && ev.hcsAlertLevel === "CRITICAL") {
-            const critAudit = await this.hedera.logAuditEvent("CRITICAL_POOL_ANOMALY_ALERT", {
-              poolId: stakedPool.poolId,
-              poolName: stakedPool.poolName,
-              triggeredGuards: ev.triggeredGuards,
-              withdrawPct: targetWithdrawPct,
-              blacklisted: ev.blacklisted,
-              reason: ev.reason,
-            });
+          if (ev && ev.shouldEmergencyWithdraw) {
             this.pushEvent({
               type: "ANOMALY_ALERT",
               poolId: stakedPool.poolId,
               poolName: stakedPool.poolName,
-              message: `HCS Critical Alert logged for ${stakedPool.poolName} (withdraw ${targetWithdrawPct}%)`,
-              hcsSequenceNumber: critAudit.txId,
-              hcsHashscanUrl: critAudit.hashscanUrl,
+              message: `[${ev.triggeredGuards.join(", ")}] Staked pool ${stakedPool.poolName}: ${ev.reason}`,
             });
+
+            const targetWithdrawPct: 50 | 100 = ev.withdrawPct === 50 ? 50 : 100;
+            let withdrewOnChain = false;
+
+            if (
+              (stakedPool.autopilotDeployed ?? 0) > 0 &&
+              this.autopilot?.isConfigured() &&
+              discovery.callerAddress
+            ) {
+              const vExit = await this.autopilot.emergencyExitPct({
+                callerAddress: discovery.callerAddress as Address,
+                pool: stakedPool,
+                withdrawPct: targetWithdrawPct,
+                reason: `AI Autopilot Guard [${ev.triggeredGuards.join("+")}]`,
+              });
+              if (vExit.withdrew) {
+                withdrewOnChain = true;
+                autoExits.push({
+                  onChain: true,
+                  withdrew: true,
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  symbol: stakedPool.symbol ?? "",
+                  amountWithdrawn: vExit.amountWithdrawn,
+                  withdrawTxHash: vExit.txHash,
+                  etherscanUrl: vExit.etherscanUrl,
+                  detail: vExit.detail,
+                });
+                const audit = await this.hedera.logAuditEvent("AUTOPILOT_EMERGENCY_WITHDRAW", {
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  triggeredGuards: ev.triggeredGuards,
+                  withdrawPct: targetWithdrawPct,
+                  blacklisted: ev.blacklisted,
+                  hcsAlertLevel: ev.hcsAlertLevel,
+                  amountWithdrawn: vExit.amountWithdrawn,
+                  withdrawTxHash: vExit.txHash,
+                });
+                this.pushEvent({
+                  type: "AUTO_EMERGENCY_EXIT",
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  message: vExit.detail,
+                  txHash: vExit.txHash,
+                  etherscanUrl: vExit.etherscanUrl,
+                  hcsSequenceNumber: audit.txId,
+                  hcsHashscanUrl: audit.hashscanUrl,
+                });
+              }
+            }
+
+            if (
+              (stakedPool.directStaked ?? stakedPool.userStaked ?? 0) > 0 &&
+              this.staker.isConfigured() &&
+              discovery.callerAddress
+            ) {
+              const exitRes = await this.staker.rescueDelegatedCallerPosition(
+                stakedPool,
+                discovery.callerAddress as Address,
+                `Auto emergency exit [${ev.triggeredGuards.join("+")}]`,
+                targetWithdrawPct
+              );
+              autoExits.push(exitRes);
+              if (exitRes.withdrew) {
+                withdrewOnChain = true;
+                const audit = await this.hedera.logAuditEvent("AUTO_EMERGENCY_WITHDRAW", {
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  triggeredGuards: ev.triggeredGuards,
+                  withdrawPct: targetWithdrawPct,
+                  blacklisted: ev.blacklisted,
+                  hcsAlertLevel: ev.hcsAlertLevel,
+                  reason: ev.reason,
+                  amountWithdrawn: exitRes.amountWithdrawn,
+                  withdrawTxHash: exitRes.withdrawTxHash,
+                });
+                this.pushEvent({
+                  type: "AUTO_EMERGENCY_EXIT",
+                  poolId: stakedPool.poolId,
+                  poolName: stakedPool.poolName,
+                  message: exitRes.detail,
+                  txHash: exitRes.withdrawTxHash,
+                  etherscanUrl: exitRes.etherscanUrl,
+                  hcsSequenceNumber: audit.txId,
+                  hcsHashscanUrl: audit.hashscanUrl,
+                });
+              }
+            }
+
+            if (!withdrewOnChain && ev.hcsAlertLevel === "CRITICAL") {
+              const critAudit = await this.hedera.logAuditEvent("CRITICAL_POOL_ANOMALY_ALERT", {
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                triggeredGuards: ev.triggeredGuards,
+                withdrawPct: targetWithdrawPct,
+                blacklisted: ev.blacklisted,
+                reason: ev.reason,
+              });
+              this.pushEvent({
+                type: "ANOMALY_ALERT",
+                poolId: stakedPool.poolId,
+                poolName: stakedPool.poolName,
+                message: `HCS Critical Alert logged for ${stakedPool.poolName} (withdraw ${targetWithdrawPct}%)`,
+                hcsSequenceNumber: critAudit.txId,
+                hcsHashscanUrl: critAudit.hashscanUrl,
+              });
+            }
           }
         }
-      }
 
-      const criticalCount = evaluations.filter((e) => e.shouldEmergencyWithdraw).length;
-      if (this.scanCount === 1 || triggerReason !== "Scheduled real-time monitor tick") {
-        this.pushEvent({
-          type: "SCAN",
-          message: `${triggerReason}: checked ${discovery.pools.length} live pools across ${discovery.protocols.filter((p) => p.live).length} protocols (${stakedPools.length} actively staked, ${criticalCount} anomaly-flagged).`,
-        });
-      }
+        const criticalCount = evaluations.filter((e) => e.shouldEmergencyWithdraw).length;
+        if (this.scanCount === 1 || triggerReason !== "Scheduled real-time monitor tick") {
+          this.pushEvent({
+            type: "SCAN",
+            message: `${triggerReason}: checked ${discovery.pools.length} live pools across ${discovery.protocols.filter((p) => p.live).length} protocols (${stakedPools.length} actively staked, ${criticalCount} anomaly-flagged).`,
+          });
+        }
 
-      return this.getSnapshotState(autoExits);
-    } finally {
-      this.isScanning = false;
-    }
+        return this.getSnapshotState(autoExits);
+      } finally {
+        this.inFlightScan = null;
+        this.inFlightCaller = null;
+      }
+    })();
+
+    this.inFlightScan = run;
+    this.inFlightCaller = targetCaller?.toLowerCase() ?? null;
+    return run;
   }
 
   public getSnapshotState(autoExits: WithdrawExecutionResult[] = []) {

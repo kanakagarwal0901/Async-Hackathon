@@ -10,12 +10,12 @@ import {
   parseAbi,
   parseUnits,
   toHex,
-  zeroAddress,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
-import { AnomalyEvaluation, PoolSnapshot } from "./anomalyDetector.js";
+import { AnomalyEvaluation, PoolSnapshot, RiskPolicy } from "./anomalyDetector.js";
 import { getAutopilotVaultAddress, PROTOCOL_REGISTRIES } from "./poolDiscovery.js";
+import { optimizePortfolioSplit, PortfolioSplitPlan, SplitAllocation } from "./yieldOptimizer.js";
 
 const ERC20_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
@@ -27,15 +27,123 @@ const AAVE_FAUCET_ABI = parseAbi([
   "function mint(address token, address to, uint256 amount) returns (uint256)",
 ]);
 
-const AUTOPILOT_VAULT_ABI = parseAbi([
-  "function depositETH() payable",
-  "function standbyBalance(address user, address token) view returns (uint256)",
-  "function previewUserPosition(address user, address pool, address token, address aToken) view returns (uint256 standbyAssets, uint256 deployedAssets, uint256 totalAssets)",
-  "function guardianPullAndDeploy(address user, address token, uint256 amount, address pool, address aToken) returns (uint256)",
-  "function guardianDeployStandby(address user, address token, uint256 amount, address pool, address aToken)",
-  "function guardianWithdrawToUser(address user, address token, address pool, address aToken, uint256 amountOrMax, bool unwrapEth) returns (uint256)",
-  "function guardianEmergencyExitPct(address user, address token, address pool, address aToken, uint256 pctBps, bool unwrapEth) returns (uint256)",
+const MOCK_USDC_FAUCET_ABI = parseAbi([
+  "function faucet(address to, uint256 amount)",
 ]);
+
+const AUTOPILOT_VAULT_V2_ABI = [
+  {
+    type: "function",
+    name: "depositETH",
+    stateMutability: "payable",
+    inputs: [],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "standbyBalance",
+    stateMutability: "view",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+    ],
+    outputs: [{ type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "previewUserPosition",
+    stateMutability: "view",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "kind", type: "uint8" },
+      { name: "pool", type: "address" },
+      { name: "shareKey", type: "address" },
+      { name: "token", type: "address" },
+    ],
+    outputs: [
+      { name: "standbyAssets", type: "uint256" },
+      { name: "deployedAssets", type: "uint256" },
+      { name: "totalAssets", type: "uint256" },
+    ],
+  },
+  {
+    type: "function",
+    name: "guardianPullAndSplitDeploy",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+      { name: "totalAmount", type: "uint256" },
+      {
+        name: "allocs",
+        type: "tuple[]",
+        components: [
+          { name: "kind", type: "uint8" },
+          { name: "pool", type: "address" },
+          { name: "shareKey", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+      },
+    ],
+    outputs: [{ name: "received", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "guardianSplitDeployStandby",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+      {
+        name: "allocs",
+        type: "tuple[]",
+        components: [
+          { name: "kind", type: "uint8" },
+          { name: "pool", type: "address" },
+          { name: "shareKey", type: "address" },
+          { name: "amount", type: "uint256" },
+        ],
+      },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "guardianWithdrawMultiPool",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+      {
+        name: "poolRefs",
+        type: "tuple[]",
+        components: [
+          { name: "kind", type: "uint8" },
+          { name: "pool", type: "address" },
+          { name: "shareKey", type: "address" },
+        ],
+      },
+      { name: "amountOrMax", type: "uint256" },
+      { name: "unwrapEth", type: "bool" },
+    ],
+    outputs: [{ name: "totalOut", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "guardianEmergencyExitPct",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "user", type: "address" },
+      { name: "token", type: "address" },
+      { name: "kind", type: "uint8" },
+      { name: "pool", type: "address" },
+      { name: "shareKey", type: "address" },
+      { name: "pctBps", type: "uint256" },
+      { name: "unwrapEth", type: "bool" },
+    ],
+    outputs: [{ name: "rescuedOut", type: "uint256" }],
+  },
+] as const;
 
 export interface AutopilotTxRequest {
   step: "DEPOSIT_ETH" | "APPROVE_VAULT";
@@ -54,19 +162,42 @@ export interface AutopilotPlan {
   decimals: number;
   amount: number;
   mode: "NATIVE_ETH" | "ERC20";
-  strategy: "DEPLOY_TO_BEST_POOL" | "HOLD_IN_SAFE_STANDBY";
-  selectedPool: {
-    poolId: string;
-    poolName: string;
-    protocol: string;
-    address: string;
-    aTokenAddress: string;
-    apyBps: number;
-    utilizationBps: number;
-    rationale: string;
-  } | null;
+  strategy: "MULTI_POOL_SPLIT" | "SINGLE_POOL_OPTIMAL" | "HOLD_IN_SAFE_STANDBY";
+  split: PortfolioSplitPlan;
   aiSummary: string;
   txRequests: AutopilotTxRequest[];
+}
+
+function getPoolKind(pool: PoolSnapshot): number {
+  return pool.protocol === "GuardedYieldPool" ? 1 : 0;
+}
+
+function getShareKey(pool: PoolSnapshot): Address {
+  if (pool.protocol === "GuardedYieldPool") return pool.address as Address;
+  return (pool.aTokenAddress || pool.address) as Address;
+}
+
+function buildOnChainAllocs(
+  allocations: SplitAllocation[],
+  totalRaw: bigint,
+  decimals: number
+) {
+  if (allocations.length === 0) return [];
+  let sumRaw = 0n;
+  return allocations.map((alloc, idx) => {
+    const isLast = idx === allocations.length - 1;
+    const rawAmt = isLast
+      ? totalRaw - sumRaw
+      : parseUnits(alloc.amount.toFixed(decimals), decimals);
+    const clamped = rawAmt > 0n ? rawAmt : 0n;
+    sumRaw += clamped;
+    return {
+      kind: alloc.poolKind === "GUARDED_SHARE" ? 1 : 0,
+      pool: alloc.address as Address,
+      shareKey: alloc.shareKey as Address,
+      amount: clamped,
+    };
+  });
 }
 
 export class AutopilotService {
@@ -93,67 +224,52 @@ export class AutopilotService {
     const account = privateKeyToAccount(key);
     const rpcUrl =
       process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com";
-    const publicClient = createPublicClient({ chain: sepolia, transport: http(rpcUrl, { timeout: 30_000 }) });
-    const walletClient = createWalletClient({ account, chain: sepolia, transport: http(rpcUrl, { timeout: 30_000 }) });
+    const publicClient = createPublicClient({
+      chain: sepolia,
+      transport: http(rpcUrl, { timeout: 30_000 }),
+    });
+    const walletClient = createWalletClient({
+      account,
+      chain: sepolia,
+      transport: http(rpcUrl, { timeout: 30_000 }),
+    });
     return { account, vaultAddress, publicClient, walletClient };
   }
 
-  /**
-   * Resolves the best safe pool for a user-chosen token symbol (or safe standby if all pools for that token are CRITICAL).
-   */
-  public selectPoolForToken(
-    symbolInput: string,
-    pools: PoolSnapshot[],
-    evaluations: AnomalyEvaluation[]
-  ): {
+  public getMatchingPools(symbolInput: string, pools: PoolSnapshot[]): {
     canonicalSymbol: string;
-    tokenPool: PoolSnapshot;
-    bestSafePool: PoolSnapshot | null;
-    rationale: string;
+    matching: PoolSnapshot[];
   } {
     const norm = symbolInput.trim().toUpperCase();
-    const targetSym = norm === "ETH" ? "WETH" : norm;
-    const evalMap = new Map(evaluations.map((e) => [e.poolId, e]));
-
+    const canonicalSymbol = norm === "ETH" ? "WETH" : norm;
     const matching = pools.filter(
       (p) =>
         p.chain === "sepolia" &&
-        p.protocol === "Aave V3" &&
-        p.tokenAddress &&
-        p.aTokenAddress &&
-        (p.symbol || "").toUpperCase() === targetSym
+        (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool") &&
+        Boolean(p.tokenAddress) &&
+        (p.symbol || "").toUpperCase() === canonicalSymbol
     );
-
     if (matching.length === 0) {
       throw new Error(`No Sepolia Autopilot vault adapter found for token '${symbolInput}'.`);
     }
+    return { canonicalSymbol, matching };
+  }
 
-    const safeCandidates = matching
-      .filter((p) => {
-        const ev = evalMap.get(p.poolId);
-        return (
-          p.isActive !== false &&
-          !p.isFrozen &&
-          p.availableLiquidity > 0 &&
-          !ev?.shouldEmergencyWithdraw &&
-          !ev?.blacklisted
-        );
-      })
-      .sort((a, b) => {
-        const ea = evalMap.get(a.poolId)?.riskAdjustedScore ?? 0;
-        const eb = evalMap.get(b.poolId)?.riskAdjustedScore ?? 0;
-        if (eb !== ea) return eb - ea;
-        return b.apyBps - a.apyBps;
-      });
-
-    const bestSafePool = safeCandidates[0] ?? null;
-    const tokenPool = bestSafePool ?? matching[0];
-    const topEv = evalMap.get(tokenPool.poolId);
-    const rationale = bestSafePool
-      ? `AI selected ${bestSafePool.poolName} (${(bestSafePool.apyBps / 100).toFixed(2)}% APY, ${(bestSafePool.utilizationBps / 100).toFixed(0)}% utilized) — passed all 5 anomaly guards.`
-      : `All live pools for ${targetSym} currently triggered safety guards (${topEv?.reason ?? "high risk"}). Holding securely in Protected Vault Standby until safe pool opens.`;
-
-    return { canonicalSymbol: targetSym, tokenPool, bestSafePool, rationale };
+  public previewSplit(params: {
+    symbol: string;
+    amount: number;
+    pools: PoolSnapshot[];
+    evaluations: AnomalyEvaluation[];
+    policy: RiskPolicy;
+  }): PortfolioSplitPlan {
+    const { canonicalSymbol, matching } = this.getMatchingPools(params.symbol, params.pools);
+    return optimizePortfolioSplit({
+      symbol: canonicalSymbol,
+      totalAmount: params.amount,
+      candidatePools: matching,
+      evaluations: params.evaluations,
+      policy: params.policy,
+    });
   }
 
   public async prepareInvest(params: {
@@ -162,24 +278,30 @@ export class AutopilotService {
     amount: number;
     pools: PoolSnapshot[];
     evaluations: AnomalyEvaluation[];
+    policy: RiskPolicy;
   }): Promise<AutopilotPlan> {
     const vaultAddress = this.getVaultAddress();
     if (!vaultAddress) throw new Error("SENTINEL_AUTOPILOT_VAULT_ADDRESS is not configured.");
 
-    const { callerAddress, symbol, amount, pools, evaluations } = params;
+    const { callerAddress, symbol, amount, pools, evaluations, policy } = params;
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new Error("Enter an investment amount greater than 0.");
     }
 
-    const { canonicalSymbol, tokenPool, bestSafePool, rationale } = this.selectPoolForToken(
-      symbol,
-      pools,
-      evaluations
-    );
-    const publicClient = this.getPublicClient();
-    const tokenAddress = tokenPool.tokenAddress as Address;
-    const decimals = tokenPool.decimals ?? 18;
+    const { canonicalSymbol, matching } = this.getMatchingPools(symbol, pools);
+    const split = optimizePortfolioSplit({
+      symbol: canonicalSymbol,
+      totalAmount: amount,
+      candidatePools: matching,
+      evaluations,
+      policy,
+    });
+
+    const repPool = matching[0];
+    const tokenAddress = repPool.tokenAddress as Address;
+    const decimals = repPool.decimals ?? 18;
     const rawAmount = parseUnits(amount.toString(), decimals);
+    const publicClient = this.getPublicClient();
 
     const [erc20Bal, erc20Allowance, nativeEthBal] = await Promise.all([
       publicClient.readContract({
@@ -215,7 +337,7 @@ export class AutopilotService {
         label: `Deposit ${amount} ETH into SentinelYield AI Autopilot`,
         to: vaultAddress,
         data: encodeFunctionData({
-          abi: AUTOPILOT_VAULT_ABI,
+          abi: AUTOPILOT_VAULT_V2_ABI,
           functionName: "depositETH",
         }),
         valueHex: toHex(rawAmount),
@@ -252,20 +374,9 @@ export class AutopilotService {
       decimals,
       amount,
       mode,
-      strategy: bestSafePool ? "DEPLOY_TO_BEST_POOL" : "HOLD_IN_SAFE_STANDBY",
-      selectedPool: bestSafePool
-        ? {
-            poolId: bestSafePool.poolId,
-            poolName: bestSafePool.poolName,
-            protocol: bestSafePool.protocol ?? "Aave V3",
-            address: bestSafePool.address,
-            aTokenAddress: bestSafePool.aTokenAddress!,
-            apyBps: bestSafePool.apyBps,
-            utilizationBps: bestSafePool.utilizationBps,
-            rationale,
-          }
-        : null,
-      aiSummary: rationale,
+      strategy: split.strategy,
+      split,
+      aiSummary: split.summary,
       txRequests,
     };
   }
@@ -277,56 +388,70 @@ export class AutopilotService {
     mode?: "NATIVE_ETH" | "ERC20";
     pools: PoolSnapshot[];
     evaluations: AnomalyEvaluation[];
+    policy: RiskPolicy;
   }): Promise<{
     txHash?: Hex;
     etherscanUrl?: string;
-    strategy: "DEPLOY_TO_BEST_POOL" | "HOLD_IN_SAFE_STANDBY";
-    poolId: string;
-    poolName: string;
+    strategy: PortfolioSplitPlan["strategy"];
+    split: PortfolioSplitPlan;
     symbol: string;
     amount: number;
     detail: string;
   }> {
     const { account, vaultAddress, publicClient, walletClient } = this.getGuardianClients();
-    const { callerAddress, symbol, amount, pools, evaluations } = params;
-    const { canonicalSymbol, tokenPool, bestSafePool, rationale } = this.selectPoolForToken(
-      symbol,
-      pools,
-      evaluations
-    );
-    const tokenAddress = tokenPool.tokenAddress as Address;
-    const decimals = tokenPool.decimals ?? 18;
+    const { callerAddress, symbol, amount, pools, evaluations, policy } = params;
+    const { canonicalSymbol, matching } = this.getMatchingPools(symbol, pools);
+    const repPool = matching[0];
+    const tokenAddress = repPool.tokenAddress as Address;
+    const decimals = repPool.decimals ?? 18;
     const rawAmount = parseUnits(amount.toString(), decimals);
+
+    const split = optimizePortfolioSplit({
+      symbol: canonicalSymbol,
+      totalAmount: amount,
+      candidatePools: matching,
+      evaluations,
+      policy,
+    });
 
     const standbyNow = await publicClient.readContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
+      abi: AUTOPILOT_VAULT_V2_ABI,
       functionName: "standbyBalance",
       args: [callerAddress, tokenAddress],
     });
 
-    const isNativeFlow = params.mode === "NATIVE_ETH" || (symbol.trim().toUpperCase() === "ETH" && standbyNow >= rawAmount);
+    const isNativeFlow =
+      params.mode === "NATIVE_ETH" ||
+      (symbol.trim().toUpperCase() === "ETH" && standbyNow >= rawAmount);
 
     if (isNativeFlow) {
-      if (!bestSafePool || !bestSafePool.aTokenAddress) {
+      if (split.allocations.length === 0) {
         return {
           strategy: "HOLD_IN_SAFE_STANDBY",
-          poolId: tokenPool.poolId,
-          poolName: "SentinelYield Protected Standby",
+          split,
           symbol: canonicalSymbol,
           amount,
-          detail: rationale,
+          detail: split.summary,
         };
       }
       const deployAmt = standbyNow >= rawAmount ? rawAmount : standbyNow;
       if (deployAmt === 0n) {
         throw new Error(`No ${canonicalSymbol} deposit found in Autopilot vault for ${callerAddress}.`);
       }
+      const rescaled = optimizePortfolioSplit({
+        symbol: canonicalSymbol,
+        totalAmount: Number(formatUnits(deployAmt, decimals)),
+        candidatePools: matching,
+        evaluations,
+        policy,
+      });
+      const allocs = buildOnChainAllocs(rescaled.allocations, deployAmt, decimals);
       const txHash = await walletClient.writeContract({
         address: vaultAddress,
-        abi: AUTOPILOT_VAULT_ABI,
-        functionName: "guardianDeployStandby",
-        args: [callerAddress, tokenAddress, deployAmt, bestSafePool.address as Address, bestSafePool.aTokenAddress as Address],
+        abi: AUTOPILOT_VAULT_V2_ABI,
+        functionName: "guardianSplitDeployStandby",
+        args: [callerAddress, tokenAddress, allocs],
         account,
         chain: sepolia,
       });
@@ -334,23 +459,20 @@ export class AutopilotService {
       return {
         txHash,
         etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
-        strategy: "DEPLOY_TO_BEST_POOL",
-        poolId: bestSafePool.poolId,
-        poolName: bestSafePool.poolName,
+        strategy: rescaled.strategy,
+        split: rescaled,
         symbol: canonicalSymbol,
         amount: Number(formatUnits(deployAmt, decimals)),
-        detail: `AI Autopilot deployed ${Number(formatUnits(deployAmt, decimals)).toFixed(4)} ${canonicalSymbol} into ${bestSafePool.poolName}.`,
+        detail: rescaled.summary,
       };
     }
 
-    const targetPoolAddr = (bestSafePool?.address as Address | undefined) ?? zeroAddress;
-    const targetATokenAddr = (bestSafePool?.aTokenAddress as Address | undefined) ?? zeroAddress;
-
+    const allocs = buildOnChainAllocs(split.allocations, rawAmount, decimals);
     const txHash = await walletClient.writeContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
-      functionName: "guardianPullAndDeploy",
-      args: [callerAddress, tokenAddress, rawAmount, targetPoolAddr, targetATokenAddr],
+      abi: AUTOPILOT_VAULT_V2_ABI,
+      functionName: "guardianPullAndSplitDeploy",
+      args: [callerAddress, tokenAddress, rawAmount, allocs],
       account,
       chain: sepolia,
     });
@@ -359,20 +481,17 @@ export class AutopilotService {
     return {
       txHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
-      strategy: bestSafePool ? "DEPLOY_TO_BEST_POOL" : "HOLD_IN_SAFE_STANDBY",
-      poolId: bestSafePool?.poolId ?? tokenPool.poolId,
-      poolName: bestSafePool?.poolName ?? "SentinelYield Protected Standby",
+      strategy: split.strategy,
+      split,
       symbol: canonicalSymbol,
       amount,
-      detail: bestSafePool
-        ? `AI Autopilot allocated ${amount} ${canonicalSymbol} into ${bestSafePool.poolName}.`
-        : `AI held ${amount} ${canonicalSymbol} safely in Protected Standby (no pool passed guardrails yet).`,
+      detail: split.summary,
     };
   }
 
-  public async withdrawFromVault(params: {
+  public async withdrawMultiPoolForToken(params: {
     callerAddress: Address;
-    pool: PoolSnapshot;
+    poolsForSymbol: PoolSnapshot[];
     requestedAmount?: number | null;
     unwrapEth?: boolean;
   }): Promise<{
@@ -383,55 +502,77 @@ export class AutopilotService {
     detail: string;
   }> {
     const { account, vaultAddress, publicClient, walletClient } = this.getGuardianClients();
-    const { callerAddress, pool, requestedAmount, unwrapEth } = params;
-    if (!pool.tokenAddress || !pool.aTokenAddress) {
-      return { withdrew: false, amountWithdrawn: 0, detail: "Pool token/aToken unavailable." };
+    const { callerAddress, poolsForSymbol, requestedAmount, unwrapEth } = params;
+    const validPools = poolsForSymbol.filter((p) => Boolean(p.tokenAddress));
+    if (validPools.length === 0) {
+      return { withdrew: false, amountWithdrawn: 0, detail: "No pools for symbol." };
     }
 
-    const decimals = pool.decimals ?? 18;
-    const pos = await publicClient.readContract({
+    const tokenAddress = validPools[0].tokenAddress as Address;
+    const decimals = validPools[0].decimals ?? 18;
+    const sym = validPools[0].symbol ?? "TOKEN";
+
+    let totalVaultRaw = 0n;
+    const standbyRaw = await publicClient.readContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
-      functionName: "previewUserPosition",
-      args: [callerAddress, pool.address as Address, pool.tokenAddress as Address, pool.aTokenAddress as Address],
+      abi: AUTOPILOT_VAULT_V2_ABI,
+      functionName: "standbyBalance",
+      args: [callerAddress, tokenAddress],
     });
-    const totalRaw = pos[2];
-    if (totalRaw === 0n) {
-      return { withdrew: false, amountWithdrawn: 0, detail: `0 ${pool.symbol} in Autopilot Vault.` };
+    totalVaultRaw += standbyRaw;
+
+    const refs = validPools.map((p) => ({
+      kind: getPoolKind(p),
+      pool: p.address as Address,
+      shareKey: getShareKey(p),
+    }));
+
+    const positions = await Promise.all(
+      refs.map((r) =>
+        publicClient
+          .readContract({
+            address: vaultAddress,
+            abi: AUTOPILOT_VAULT_V2_ABI,
+            functionName: "previewUserPosition",
+            args: [callerAddress, r.kind, r.pool, r.shareKey, tokenAddress],
+          })
+          .catch(() => [0n, 0n, 0n] as const)
+      )
+    );
+    for (const pos of positions) {
+      totalVaultRaw += pos[1];
+    }
+
+    if (totalVaultRaw === 0n) {
+      return { withdrew: false, amountWithdrawn: 0, detail: `0 ${sym} held in Autopilot Vault.` };
     }
 
     const amountOrMax =
       requestedAmount != null && Number.isFinite(requestedAmount) && requestedAmount > 0
         ? parseUnits(requestedAmount.toString(), decimals)
         : maxUint256;
-    const expectedOutRaw = amountOrMax === maxUint256 || amountOrMax >= totalRaw ? totalRaw : amountOrMax;
-    const expectedHuman = Number(formatUnits(expectedOutRaw, decimals));
+    const expectedRaw =
+      amountOrMax === maxUint256 || amountOrMax >= totalVaultRaw ? totalVaultRaw : amountOrMax;
+    const expectedHuman = Number(formatUnits(expectedRaw, decimals));
+    const doUnwrap = Boolean(unwrapEth && sym.toUpperCase() === "WETH");
 
-    const doUnwrap = Boolean(unwrapEth && pool.symbol?.toUpperCase() === "WETH");
     const txHash = await walletClient.writeContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
-      functionName: "guardianWithdrawToUser",
-      args: [
-        callerAddress,
-        pool.tokenAddress as Address,
-        pool.address as Address,
-        pool.aTokenAddress as Address,
-        amountOrMax,
-        doUnwrap,
-      ],
+      abi: AUTOPILOT_VAULT_V2_ABI,
+      functionName: "guardianWithdrawMultiPool",
+      args: [callerAddress, tokenAddress, refs, amountOrMax, doUnwrap],
       account,
       chain: sepolia,
     });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
 
-    const displaySym = doUnwrap ? "ETH" : (pool.symbol ?? "TOKEN");
+    const displaySym = doUnwrap ? "ETH" : sym;
     return {
       withdrew: true,
       amountWithdrawn: expectedHuman,
       txHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
-      detail: `AI Autopilot settled ${expectedHuman.toFixed(4)} ${displaySym} directly to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}.`,
+      detail: `AI Autopilot withdrew ${expectedHuman.toFixed(4)} ${displaySym} across ${validPools.length} vault pool(s) directly to ${callerAddress.slice(0, 6)}...${callerAddress.slice(-4)}.`,
     };
   }
 
@@ -449,15 +590,16 @@ export class AutopilotService {
   }> {
     const { account, vaultAddress, publicClient, walletClient } = this.getGuardianClients();
     const { callerAddress, pool, withdrawPct, reason } = params;
-    if (!pool.tokenAddress || !pool.aTokenAddress) {
-      return { withdrew: false, amountWithdrawn: 0, detail: "Missing pool addresses." };
-    }
+    if (!pool.tokenAddress) return { withdrew: false, amountWithdrawn: 0, detail: "Missing token." };
     const decimals = pool.decimals ?? 18;
+    const kind = getPoolKind(pool);
+    const shareKey = getShareKey(pool);
+
     const pos = await publicClient.readContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
+      abi: AUTOPILOT_VAULT_V2_ABI,
       functionName: "previewUserPosition",
-      args: [callerAddress, pool.address as Address, pool.tokenAddress as Address, pool.aTokenAddress as Address],
+      args: [callerAddress, kind, pool.address as Address, shareKey, pool.tokenAddress as Address],
     });
     const deployedRaw = pos[1];
     if (deployedRaw === 0n) {
@@ -471,13 +613,14 @@ export class AutopilotService {
 
     const txHash = await walletClient.writeContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
+      abi: AUTOPILOT_VAULT_V2_ABI,
       functionName: "guardianEmergencyExitPct",
       args: [
         callerAddress,
         pool.tokenAddress as Address,
+        kind,
         pool.address as Address,
-        pool.aTokenAddress as Address,
+        shareKey,
         pctBps,
         unwrapEth,
       ],
@@ -495,42 +638,60 @@ export class AutopilotService {
     };
   }
 
-  public async deployStandbyIfSafe(params: {
+  public async deployStandbySplitIfSafe(params: {
     callerAddress: Address;
-    pool: PoolSnapshot;
-  }): Promise<{ deployed: boolean; amount: number; txHash?: Hex; etherscanUrl?: string } | null> {
-    if (!this.isConfigured() || !params.pool.tokenAddress || !params.pool.aTokenAddress) return null;
+    symbol: string;
+    poolsForSymbol: PoolSnapshot[];
+    evaluations: AnomalyEvaluation[];
+    policy: RiskPolicy;
+  }): Promise<{
+    deployed: boolean;
+    amount: number;
+    txHash?: Hex;
+    etherscanUrl?: string;
+    split: PortfolioSplitPlan;
+  } | null> {
+    if (!this.isConfigured() || params.poolsForSymbol.length === 0) return null;
+    const tokenAddress = params.poolsForSymbol[0].tokenAddress as Address | undefined;
+    if (!tokenAddress) return null;
+
     const { account, vaultAddress, publicClient, walletClient } = this.getGuardianClients();
-    const { callerAddress, pool } = params;
+    const decimals = params.poolsForSymbol[0].decimals ?? 18;
     const standbyRaw = await publicClient.readContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
+      abi: AUTOPILOT_VAULT_V2_ABI,
       functionName: "standbyBalance",
-      args: [callerAddress, pool.tokenAddress as Address],
+      args: [params.callerAddress, tokenAddress],
     });
     if (standbyRaw === 0n) return null;
 
+    const standbyHuman = Number(formatUnits(standbyRaw, decimals));
+    const split = optimizePortfolioSplit({
+      symbol: params.symbol,
+      totalAmount: standbyHuman,
+      candidatePools: params.poolsForSymbol,
+      evaluations: params.evaluations,
+      policy: params.policy,
+    });
+    if (split.allocations.length === 0) return null;
+
+    const allocs = buildOnChainAllocs(split.allocations, standbyRaw, decimals);
     const txHash = await walletClient.writeContract({
       address: vaultAddress,
-      abi: AUTOPILOT_VAULT_ABI,
-      functionName: "guardianDeployStandby",
-      args: [
-        callerAddress,
-        pool.tokenAddress as Address,
-        standbyRaw,
-        pool.address as Address,
-        pool.aTokenAddress as Address,
-      ],
+      abi: AUTOPILOT_VAULT_V2_ABI,
+      functionName: "guardianSplitDeployStandby",
+      args: [params.callerAddress, tokenAddress, allocs],
       account,
       chain: sepolia,
     });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
-    const amount = Number(formatUnits(standbyRaw, pool.decimals ?? 18));
+
     return {
       deployed: true,
-      amount,
+      amount: standbyHuman,
       txHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+      split,
     };
   }
 
@@ -545,14 +706,24 @@ export class AutopilotService {
     const decimals = pool.decimals ?? 18;
     const rawAmount = parseUnits(amount.toString(), decimals);
 
-    const txHash = await walletClient.writeContract({
-      address: PROTOCOL_REGISTRIES.aaveV3Sepolia.faucet,
-      abi: AAVE_FAUCET_ABI,
-      functionName: "mint",
-      args: [pool.tokenAddress as Address, callerAddress, rawAmount],
-      account,
-      chain: sepolia,
-    });
+    const txHash =
+      pool.protocol === "GuardedYieldPool"
+        ? await walletClient.writeContract({
+            address: pool.tokenAddress as Address,
+            abi: MOCK_USDC_FAUCET_ABI,
+            functionName: "faucet",
+            args: [callerAddress, rawAmount],
+            account,
+            chain: sepolia,
+          })
+        : await walletClient.writeContract({
+            address: PROTOCOL_REGISTRIES.aaveV3Sepolia.faucet,
+            abi: AAVE_FAUCET_ABI,
+            functionName: "mint",
+            args: [pool.tokenAddress as Address, callerAddress, rawAmount],
+            account,
+            chain: sepolia,
+          });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
 
     return {

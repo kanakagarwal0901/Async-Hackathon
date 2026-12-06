@@ -353,7 +353,7 @@ export function EnsGuardrailPanel({
                   type="text"
                   value={ensInput}
                   onChange={(e) => onChangeEnsInput(e.target.value)}
-                  placeholder="sentinelyield.eth"
+                  placeholder="your-agent.eth"
                   aria-label="Enter agent name to verify"
                   className="w-full h-9 pl-8 pr-3 text-[13px] bg-[var(--surface-muted)] border border-[var(--border-subtle)] rounded-full text-[var(--text)] placeholder:text-[var(--faint)] focus:outline-none focus:border-[var(--border-highlight)]"
                 />

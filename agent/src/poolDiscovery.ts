@@ -30,6 +30,10 @@ export const PROTOCOL_REGISTRIES = {
     lendingPool: "0xf67DBe9bD1B331cA379c44b5562EAa1CE831EbC2" as Address,
     wethGateway: "0x16197Ef10F26De77C9873d075f8774BdEc20A75d" as Address,
   },
+  guardedPoolsSepolia: {
+    poolA: (process.env.YIELD_POOL_A_ADDRESS?.trim() || "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5") as Address,
+    poolB: (process.env.YIELD_POOL_B_ADDRESS?.trim() || "0xf80a4E31f8fc4819b7B1dAD84A9D5b6255836b95") as Address,
+  },
 } as const;
 
 export const hederaTestnetChain = defineChain({
@@ -74,16 +78,28 @@ const COMPOUND_COMET_ABI = parseAbi([
 
 const ERC20_ABI = parseAbi([
   "function balanceOf(address account) view returns (uint256)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+]);
+
+const GUARDED_POOL_ABI = parseAbi([
+  "function poolName() view returns (string)",
+  "function apyBps() view returns (uint256)",
+  "function availableLiquidity() view returns (uint256)",
+  "function totalAssets() view returns (uint256)",
+  "function utilizationBps() view returns (uint256)",
+  "function previewRedeem(address account) view returns (uint256)",
+  "function asset() view returns (address)",
 ]);
 
 const AUTOPILOT_VAULT_VIEW_ABI = parseAbi([
-  "function previewUserPosition(address user, address pool, address token, address aToken) view returns (uint256 standbyAssets, uint256 deployedAssets, uint256 totalAssets)",
+  "function previewUserPosition(address user, uint8 kind, address pool, address shareKey, address token) view returns (uint256 standbyAssets, uint256 deployedAssets, uint256 totalAssets)",
 ]);
 
 export function getAutopilotVaultAddress(): Address | null {
   const raw = (process.env.SENTINEL_AUTOPILOT_VAULT_ADDRESS || "").trim();
   if (raw && /^0x[0-9a-fA-F]{40}$/.test(raw)) return raw as Address;
-  return "0x6581f874afba1f74DeD30ed62846a878C2F679CE" as Address;
+  return "0xf1dB68F11D1E9c9Ad82c1bc52aaA7bF2fE26836B" as Address;
 }
 
 export interface DiscoveryResult {
@@ -224,7 +240,7 @@ async function discoverAaveV3Sepolia(
                 address: vaultAddr,
                 abi: AUTOPILOT_VAULT_VIEW_ABI,
                 functionName: "previewUserPosition",
-                args: [agentAddress, poolAddress, reserve.tokenAddress, aTokenAddress],
+                args: [agentAddress, 0, poolAddress, aTokenAddress, reserve.tokenAddress],
               })
               .catch(() => [0n, 0n, 0n] as const)
           : Promise.resolve([0n, 0n, 0n] as const),
@@ -426,9 +442,109 @@ async function discoverBonzoHederaTestnet(): Promise<PoolSnapshot[]> {
   return pools;
 }
 
+async function discoverGuardedYieldPoolsSepolia(
+  sepoliaRpcUrl: string,
+  agentAddress: Address | null
+): Promise<PoolSnapshot[]> {
+  const client = createPublicClient({
+    chain: sepolia,
+    transport: http(sepoliaRpcUrl, { timeout: 15_000 }),
+  });
+
+  const poolAddrs = [
+    process.env.YIELD_POOL_A_ADDRESS?.trim() || PROTOCOL_REGISTRIES.guardedPoolsSepolia.poolA,
+    process.env.YIELD_POOL_B_ADDRESS?.trim() || PROTOCOL_REGISTRIES.guardedPoolsSepolia.poolB,
+  ].filter((a): a is Address => /^0x[0-9a-fA-F]{40}$/.test(a));
+
+  if (poolAddrs.length === 0) return [];
+
+  const vaultAddr = getAutopilotVaultAddress();
+  const [blockNumberRaw] = await Promise.all([client.getBlockNumber()]);
+  const blockNumber = Number(blockNumberRaw);
+  const now = Date.now();
+
+  const pools = await Promise.all(
+    poolAddrs.map(async (poolAddr, idx): Promise<PoolSnapshot> => {
+      const [poolName, apyRaw, availRaw, totalRaw, utilRaw, assetAddr] = await Promise.all([
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "poolName" }),
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "apyBps" }),
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "availableLiquidity" }),
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "totalAssets" }),
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "utilizationBps" }),
+        client.readContract({ address: poolAddr, abi: GUARDED_POOL_ABI, functionName: "asset" }),
+      ]);
+
+      const [symbol, dec, directBalRaw, walletBalRaw, vaultPos] = await Promise.all([
+        client.readContract({ address: assetAddr, abi: ERC20_ABI, functionName: "symbol" }),
+        client.readContract({ address: assetAddr, abi: ERC20_ABI, functionName: "decimals" }),
+        agentAddress
+          ? client.readContract({
+              address: poolAddr,
+              abi: GUARDED_POOL_ABI,
+              functionName: "previewRedeem",
+              args: [agentAddress],
+            })
+          : Promise.resolve(0n),
+        agentAddress
+          ? client.readContract({
+              address: assetAddr,
+              abi: ERC20_ABI,
+              functionName: "balanceOf",
+              args: [agentAddress],
+            })
+          : Promise.resolve(0n),
+        agentAddress && vaultAddr
+          ? client
+              .readContract({
+                address: vaultAddr,
+                abi: AUTOPILOT_VAULT_VIEW_ABI,
+                functionName: "previewUserPosition",
+                args: [agentAddress, 1, poolAddr, poolAddr, assetAddr],
+              })
+              .catch(() => [0n, 0n, 0n] as const)
+          : Promise.resolve([0n, 0n, 0n] as const),
+      ]);
+
+      const decimals = Number(dec);
+      const directStaked = Number(formatUnits(directBalRaw, decimals));
+      const autopilotStandby = Number(formatUnits(vaultPos[0], decimals));
+      const autopilotDeployed = Number(formatUnits(vaultPos[1], decimals));
+
+      return {
+        poolId: `guarded-sepolia-${idx === 0 ? "a" : "b"}-${symbol.toLowerCase()}`,
+        poolName,
+        protocol: "GuardedYieldPool",
+        symbol,
+        chain: "sepolia",
+        address: poolAddr,
+        tokenAddress: assetAddr,
+        aTokenAddress: poolAddr,
+        decimals,
+        isActive: true,
+        isFrozen: false,
+        stakeSupported: true,
+        stakerAddress: agentAddress,
+        userStaked: directStaked + autopilotDeployed,
+        directStaked,
+        autopilotDeployed,
+        autopilotStandby,
+        walletBalance: Number(formatUnits(walletBalRaw, decimals)),
+        timestampMs: now,
+        blockNumber,
+        availableLiquidity: Number(formatUnits(availRaw, decimals)),
+        totalAssets: Number(formatUnits(totalRaw, decimals)),
+        utilizationBps: Number(utilRaw),
+        apyBps: Number(apyRaw),
+      };
+    })
+  );
+
+  return pools;
+}
+
 /**
  * Dynamically discovers every deployed yield reserve across Aave V3 Sepolia,
- * Compound V3 Sepolia, and Bonzo Finance Hedera Testnet — with zero hardcoded pool addresses.
+ * Compound V3 Sepolia, GuardedYieldPool Sepolia, and Bonzo Finance Hedera Testnet.
  */
 export async function discoverAllOnChainPools(
   callerAddress?: Address | null
@@ -444,10 +560,11 @@ export async function discoverAllOnChainPools(
     transport: http(sepoliaRpcUrl, { timeout: 10_000 }),
   });
 
-  const [aaveRes, compRes, bonzoRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
+  const [aaveRes, compRes, bonzoRes, guardedRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
     discoverAaveV3Sepolia(sepoliaRpcUrl, activeWallet),
     discoverCompoundV3Sepolia(sepoliaRpcUrl, activeWallet),
     discoverBonzoHederaTestnet(),
+    discoverGuardedYieldPoolsSepolia(sepoliaRpcUrl, activeWallet),
     activeWallet ? sepoliaClient.getBalance({ address: activeWallet }) : Promise.resolve(null),
     agentHederaAccountId
       ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
@@ -459,6 +576,17 @@ export async function discoverAllOnChainPools(
   const protocols: DiscoveryResult["protocols"] = [];
   const pools: PoolSnapshot[] = [];
   let aavePoolAddress: Address | null = null;
+
+  if (guardedRes.status === "fulfilled" && guardedRes.value.length > 0) {
+    pools.push(...guardedRes.value);
+    protocols.push({
+      name: "GuardedYieldPool",
+      chain: "sepolia",
+      registry: PROTOCOL_REGISTRIES.guardedPoolsSepolia.poolA,
+      poolCount: guardedRes.value.length,
+      live: true,
+    });
+  }
 
   if (aaveRes.status === "fulfilled") {
     aavePoolAddress = aaveRes.value.poolAddress;

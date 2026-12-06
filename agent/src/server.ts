@@ -142,8 +142,42 @@ app.post("/api/monitor/scan", async (req, res) => {
 });
 
 /**
+ * Live Multi-Pool Profit Optimizer Preview: calculates exact water-filling split
+ * across all healthy pools for `symbol` and `amount` using live on-chain TVL, utilization, and APY.
+ */
+app.post("/api/autopilot/preview", async (req, res) => {
+  try {
+    const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim() : "";
+    const amount = Number(req.body?.amount);
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    if (!symbol || !Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ error: "Provide token symbol and positive amount." });
+      return;
+    }
+    const currentState = monitor.getSnapshotState();
+    const state =
+      currentState.discovery.pools.length === 0
+        ? await monitor.scanNow(`Split optimization check for ${symbol.toUpperCase()}`, caller)
+        : currentState;
+
+    const split = autopilot.previewSplit({
+      symbol,
+      amount,
+      pools: state.discovery.pools,
+      evaluations: state.evaluations,
+      policy: detector.getPolicy(),
+    });
+    res.json(split);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Failed to compute split preview",
+    });
+  }
+});
+
+/**
  * 1-Signature Autopilot Plan: user specifies ONLY callerAddress, token symbol, and total amount.
- * AI selects the safest high-yield pool (or safe vault standby if critical) and prepares <= 1 MetaMask tx.
+ * AI calculates the optimal profit-maximizing multi-pool split and prepares <= 1 MetaMask tx.
  */
 app.post("/api/autopilot/prepare", async (req, res) => {
   try {
@@ -155,7 +189,7 @@ app.post("/api/autopilot/prepare", async (req, res) => {
     const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim() : "";
     const amount = Number(req.body?.amount);
     if (!symbol) {
-      res.status(400).json({ error: "Provide token symbol to invest (e.g. ETH, EURS, USDC)." });
+      res.status(400).json({ error: "Provide token symbol to invest (e.g. ETH, EURS, mUSDC)." });
       return;
     }
     const state = await monitor.scanNow(`AI Autopilot scan for ${symbol.toUpperCase()}`, caller);
@@ -165,6 +199,7 @@ app.post("/api/autopilot/prepare", async (req, res) => {
       amount,
       pools: state.discovery.pools,
       evaluations: state.evaluations,
+      policy: detector.getPolicy(),
     });
     res.json(plan);
   } catch (err) {
@@ -175,7 +210,7 @@ app.post("/api/autopilot/prepare", async (req, res) => {
 });
 
 /**
- * Executes the AI allocation on-chain after the user's single MetaMask tx (or existing allowance).
+ * Executes the AI multi-pool split allocation on-chain after the user's single MetaMask tx.
  */
 app.post("/api/autopilot/invest", async (req, res) => {
   try {
@@ -196,7 +231,7 @@ app.post("/api/autopilot/invest", async (req, res) => {
       return;
     }
 
-    const state = await monitor.scanNow(`AI Autopilot deploy check (${symbol.toUpperCase()})`, caller);
+    const state = await monitor.scanNow(`AI Autopilot split optimization (${symbol.toUpperCase()})`, caller);
     const investResult = await autopilot.executeInvest({
       callerAddress: caller,
       symbol,
@@ -204,22 +239,32 @@ app.post("/api/autopilot/invest", async (req, res) => {
       mode,
       pools: state.discovery.pools,
       evaluations: state.evaluations,
+      policy: detector.getPolicy(),
     });
 
-    const audit = await hedera.logAuditEvent("AUTOPILOT_AI_INVEST", {
+    const primaryPool = investResult.split.allocations[0];
+    const audit = await hedera.logAuditEvent("AUTOPILOT_AI_SPLIT_INVEST", {
       callerAddress: caller,
       symbol: investResult.symbol,
       amount: investResult.amount,
       strategy: investResult.strategy,
-      poolId: investResult.poolId,
-      poolName: investResult.poolName,
+      blendedApyBps: investResult.split.blendedApyBps,
+      allocations: investResult.split.allocations.map((a) => ({
+        poolId: a.poolId,
+        poolName: a.poolName,
+        sharePct: a.sharePct,
+        amount: a.amount,
+      })),
       txHash: investResult.txHash,
     });
 
     monitor.pushEvent({
       type: "STAKE",
-      poolId: investResult.poolId,
-      poolName: investResult.poolName,
+      poolId: primaryPool?.poolId,
+      poolName:
+        investResult.split.allocations.length > 1
+          ? `${investResult.split.allocations.length} Pools (${investResult.symbol})`
+          : primaryPool?.poolName ?? "Protected Standby",
       message: investResult.detail,
       txHash: investResult.txHash,
       etherscanUrl: investResult.etherscanUrl,
@@ -241,8 +286,8 @@ app.post("/api/autopilot/invest", async (req, res) => {
 });
 
 /**
- * 1-Click AI Withdraw: settles user's Autopilot Vault + delegated positions for `symbol` (or "ALL")
- * strictly back to `callerAddress` (zero manual pool/protocol selection).
+ * 1-Click AI Withdraw: settles user's Autopilot Vault (across all split pools) + legacy delegated positions
+ * for `symbol` (or "ALL") strictly back to `callerAddress` in minimal transactions.
  */
 app.post("/api/autopilot/withdraw", async (req, res) => {
   try {
@@ -276,14 +321,24 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
     const fallbackTxRequests: Array<Record<string, unknown>> = [];
     let remainingReq = hasExactAmt ? requestedAmount : Infinity;
 
-    for (const pool of matchingPools) {
-      if (remainingReq <= 0) break;
-      const vaultHeld = (pool.autopilotDeployed ?? 0) + (pool.autopilotStandby ?? 0);
-      if (vaultHeld > 0 && autopilot.isConfigured()) {
-        const takeAmt = Number.isFinite(remainingReq) ? Math.min(remainingReq, vaultHeld) : undefined;
-        const w = await autopilot.withdrawFromVault({
+    // Group Vault withdrawals by symbol so 1 guardianWithdrawMultiPool tx settles ALL pools for that token!
+    const vaultPoolsBySym = new Map<string, typeof matchingPools>();
+    for (const p of matchingPools) {
+      if ((p.autopilotDeployed ?? 0) + (p.autopilotStandby ?? 0) > 0) {
+        const s = (p.symbol || "").toUpperCase();
+        const arr = vaultPoolsBySym.get(s) ?? [];
+        arr.push(p);
+        vaultPoolsBySym.set(s, arr);
+      }
+    }
+
+    if (autopilot.isConfigured()) {
+      for (const [symKey, poolsForSym] of vaultPoolsBySym.entries()) {
+        if (remainingReq <= 0) break;
+        const takeAmt = Number.isFinite(remainingReq) ? remainingReq : undefined;
+        const w = await autopilot.withdrawMultiPoolForToken({
           callerAddress: caller,
-          pool,
+          poolsForSymbol: poolsForSym,
           requestedAmount: takeAmt,
           unwrapEth,
         });
@@ -291,16 +346,15 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
           if (Number.isFinite(remainingReq)) remainingReq = Math.max(0, remainingReq - w.amountWithdrawn);
           const audit = await hedera.logAuditEvent("AUTOPILOT_WITHDRAW_SETTLED", {
             callerAddress: caller,
-            poolId: pool.poolId,
-            poolName: pool.poolName,
-            symbol: pool.symbol,
+            symbol: symKey,
+            poolsCount: poolsForSym.length,
             amountWithdrawn: w.amountWithdrawn,
             txHash: w.txHash,
           });
           monitor.pushEvent({
             type: "WITHDRAW",
-            poolId: pool.poolId,
-            poolName: pool.poolName,
+            poolId: poolsForSym[0].poolId,
+            poolName: poolsForSym.length > 1 ? `${poolsForSym.length} Pools (${symKey})` : poolsForSym[0].poolName,
             message: w.detail,
             txHash: w.txHash,
             etherscanUrl: w.etherscanUrl,
@@ -310,10 +364,13 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
           withdrawals.push({ ...w, audit });
         }
       }
+    }
 
+    for (const pool of matchingPools) {
+      if (remainingReq <= 0) break;
       const directHeld = pool.directStaked ?? 0;
-      if (directHeld > 0 && remainingReq > 0) {
-        if (staker.isConfigured()) {
+      if (directHeld > 0) {
+        if (pool.protocol === "Aave V3" && staker.isConfigured()) {
           const dRes = await staker.rescueDelegatedCallerPosition(
             pool,
             caller,
@@ -342,10 +399,10 @@ app.post("/api/autopilot/withdraw", async (req, res) => {
             withdrawals.push({ ...dRes, audit });
             continue;
           }
-        }
-        const prep = await staker.prepareWithdrawForCaller(pool, caller);
-        if (prep.txRequest) {
-          fallbackTxRequests.push(prep.txRequest as unknown as Record<string, unknown>);
+          const prep = await staker.prepareWithdrawForCaller(pool, caller);
+          if (prep.txRequest) {
+            fallbackTxRequests.push(prep.txRequest as unknown as Record<string, unknown>);
+          }
         }
       }
     }
@@ -376,13 +433,16 @@ app.post("/api/autopilot/faucet", async (req, res) => {
     const symbol = typeof req.body?.symbol === "string" ? req.body.symbol.trim().toUpperCase() : "EURS";
     const state = await monitor.scanNow("Faucet lookup", caller);
     const pool = state.discovery.pools.find(
-      (p) => p.protocol === "Aave V3" && (p.symbol || "").toUpperCase() === symbol && p.tokenAddress
+      (p) =>
+        (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool") &&
+        (p.symbol || "").toUpperCase() === symbol &&
+        p.tokenAddress
     );
     if (!pool) {
       res.status(404).json({ error: `Testnet faucet reserve not found for ${symbol}.` });
       return;
     }
-    const defaultAmt = symbol === "WETH" ? 0.05 : symbol === "WBTC" ? 0.1 : 500;
+    const defaultAmt = symbol === "WETH" ? 0.05 : symbol === "WBTC" ? 0.1 : symbol === "MUSDC" ? 10000 : 500;
     const reqAmt = Number(req.body?.amount);
     const amount = Number.isFinite(reqAmt) && reqAmt > 0 ? reqAmt : defaultAmt;
 

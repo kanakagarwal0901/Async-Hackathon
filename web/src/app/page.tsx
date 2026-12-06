@@ -153,6 +153,25 @@ export default function SentinelYieldConsole() {
 
   const [stakeAmount, setStakeAmount] = useState<string>("250");
   const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string | null>(null);
+  const [splitPreview, setSplitPreview] = useState<{
+    symbol: string;
+    totalAmount: number;
+    strategy: "MULTI_POOL_SPLIT" | "SINGLE_POOL_OPTIMAL" | "HOLD_IN_SAFE_STANDBY";
+    allocations: Array<{
+      poolId: string;
+      poolName: string;
+      protocol: string;
+      amount: number;
+      sharePct: number;
+      preDepositApyBps: number;
+      projectedPostDepositApyBps: number;
+      estimatedAnnualYield: number;
+    }>;
+    blendedApyBps: number;
+    totalEstimatedAnnualYield: number;
+    optimizationGainYield: number;
+    summary: string;
+  } | null>(null);
   const [withdrawAmounts, setWithdrawAmounts] = useState<Record<string, string>>({});
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
   const prevInvestSymbolRef = useRef<string | null>(null);
@@ -318,6 +337,7 @@ export default function SentinelYieldConsole() {
           : `${AGENT_URL}/api/pools/discover?fresh=1${callerQuery}`;
         const agentRes = await fetch(agentEndpoint, {
           method: forceAgentScan ? "POST" : "GET",
+          cache: "no-store",
           headers: forceAgentScan ? { "Content-Type": "application/json" } : undefined,
           body: forceAgentScan
             ? JSON.stringify({
@@ -379,7 +399,7 @@ export default function SentinelYieldConsole() {
 
   const fetchHealth = useCallback(async () => {
     try {
-      const res = await fetch(`${AGENT_URL}/api/health`);
+      const res = await fetch(`${AGENT_URL}/api/health`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       setAgentOnline(Boolean(data.ok));
@@ -495,7 +515,7 @@ export default function SentinelYieldConsole() {
 
   const fetchPnlLedger = useCallback(async () => {
     try {
-      const res = await fetch(`${AGENT_URL}/api/hedera/pnl`);
+      const res = await fetch(`${AGENT_URL}/api/hedera/pnl`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
@@ -580,15 +600,23 @@ export default function SentinelYieldConsole() {
     if (connectedWalletRef.current) {
       void fetchConnectedEthBalance(connectedWalletRef.current);
     }
-    const interval = setInterval(() => {
+    const refreshAll = () => {
       void fetchHealth();
       void syncLivePools(false);
       void fetchPnlLedger();
       if (connectedWalletRef.current) {
         void fetchConnectedEthBalance(connectedWalletRef.current);
       }
-    }, 20_000);
-    return () => clearInterval(interval);
+    };
+    const interval = setInterval(refreshAll, 20_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") refreshAll();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [fetchHealth, syncLivePools, fetchPnlLedger, fetchConnectedEthBalance]);
 
   const stakeablePools = useMemo(() => {
@@ -620,7 +648,10 @@ export default function SentinelYieldConsole() {
 
   const autopilotTokens = useMemo(() => {
     const sepoliaPools = pools.filter(
-      (p) => p.chain === "sepolia" && p.protocol === "Aave V3" && p.tokenAddress && p.aTokenAddress
+      (p) =>
+        p.chain === "sepolia" &&
+        (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool") &&
+        Boolean(p.tokenAddress)
     );
     const bySym = new Map<string, LivePool[]>();
     for (const p of sepoliaPools) {
@@ -700,6 +731,41 @@ export default function SentinelYieldConsole() {
     }
     return autopilotTokens[0] ?? null;
   }, [selectedTokenSymbol, autopilotTokens]);
+
+  useEffect(() => {
+    const sym = activeAutopilotToken?.symbol;
+    const amt = Number(stakeAmount);
+    if (!sym || !Number.isFinite(amt) || amt <= 0) {
+      setSplitPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fetch(`${AGENT_URL}/api/autopilot/preview`, {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              symbol: sym,
+              amount: amt,
+              callerAddress: connectedWallet || undefined,
+            }),
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (!cancelled) setSplitPreview(data);
+        } catch {
+          if (!cancelled) setSplitPreview(null);
+        }
+      })();
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeAutopilotToken?.symbol, stakeAmount, connectedWallet, pools]);
 
   useEffect(() => {
     const sym = activeAutopilotToken?.symbol;
@@ -1383,9 +1449,11 @@ export default function SentinelYieldConsole() {
 
   const parsedStakeNum = Number(stakeAmount);
   const estAnnualEarnings =
-    activeAutopilotToken && Number.isFinite(parsedStakeNum) && parsedStakeNum > 0
-      ? (parsedStakeNum * (activeAutopilotToken.apyBps / 100)) / 100
-      : 0;
+    splitPreview && splitPreview.totalAmount === parsedStakeNum
+      ? splitPreview.totalEstimatedAnnualYield
+      : activeAutopilotToken && Number.isFinite(parsedStakeNum) && parsedStakeNum > 0
+        ? (parsedStakeNum * (activeAutopilotToken.apyBps / 100)) / 100
+        : 0;
 
   return (
     <div className="min-h-screen flex flex-col text-[var(--text)]">
@@ -1750,33 +1818,67 @@ export default function SentinelYieldConsole() {
                         </div>
                       </div>
 
-                      {/* Read-only AI Autopilot Plan Summary (No Manual Toggles) */}
-                      <div className="flex items-start gap-2.5 rounded-xl mono-subcard px-3.5 py-2.5 text-[12px] text-[var(--muted)]">
-                        <ShieldCheck
-                          className={`w-4 h-4 shrink-0 mt-0.5 ${
-                            activeAutopilotToken.bestSafePool ? "text-[var(--ok-text)]" : "text-[var(--text)]"
-                          }`}
-                        />
-                        <span>
-                          {activeAutopilotToken.bestSafePool ? (
-                            <>
-                              <strong className="text-[var(--text)]">AI Autopilot Active:</strong> Will
-                              automatically deploy into{" "}
-                              <strong className="text-[var(--text)]">
-                                {activeAutopilotToken.bestSafePool.poolName}
-                              </strong>{" "}
-                              ({(activeAutopilotToken.apyBps / 100).toFixed(2)}% APY) with 24/7
-                              auto-rescue &amp; rebalancing enabled.
-                            </>
-                          ) : (
-                            <>
-                              <strong className="text-[var(--text)]">Guard 4 Safe Standby:</strong>{" "}
-                              Live {activeAutopilotToken.symbol} pools are currently overloaded. AI
-                              will hold securely in Protected Vault Standby and auto-deploy as soon
-                              as a safe pool opens.
-                            </>
-                          )}
-                        </span>
+                      {/* Read-only Live AI Multi-Pool Profit Optimization Preview */}
+                      <div className="rounded-xl mono-subcard p-3.5 text-[12px] text-[var(--muted)] space-y-2">
+                        <div className="flex items-start gap-2">
+                          <ShieldCheck
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              activeAutopilotToken.bestSafePool ? "text-[var(--ok-text)]" : "text-[var(--text)]"
+                            }`}
+                          />
+                          <span>
+                            {splitPreview ? (
+                              <>
+                                <strong className="text-[var(--text)]">
+                                  {splitPreview.strategy === "MULTI_POOL_SPLIT"
+                                    ? `AI Profit-Maximizing Split (${(splitPreview.blendedApyBps / 100).toFixed(2)}% blended APY):`
+                                    : splitPreview.strategy === "SINGLE_POOL_OPTIMAL"
+                                      ? `AI Optimal Pool (${(splitPreview.blendedApyBps / 100).toFixed(2)}% net APY):`
+                                      : "Guard Safe Standby:"}
+                                </strong>{" "}
+                                {splitPreview.summary}
+                              </>
+                            ) : activeAutopilotToken.bestSafePool ? (
+                              <>
+                                <strong className="text-[var(--text)]">AI Autopilot Active:</strong>{" "}
+                                Computing real-time optimal allocation for{" "}
+                                {activeAutopilotToken.symbol}...
+                              </>
+                            ) : (
+                              <>
+                                <strong className="text-[var(--text)]">Guard Safe Standby:</strong>{" "}
+                                Live {activeAutopilotToken.symbol} pools currently trigger safety
+                                guards. AI will hold in Protected Vault Standby and auto-deploy
+                                when safe.
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        {splitPreview && splitPreview.allocations.length > 0 && (
+                          <div className="pt-2 border-t border-[var(--rule)] space-y-1.5 tabular-nums">
+                            {splitPreview.allocations.map((a) => (
+                              <div
+                                key={a.poolId}
+                                className="flex items-center justify-between gap-2 text-[12px]"
+                              >
+                                <span className="truncate text-[var(--text)] font-medium">
+                                  {a.sharePct}% &rarr; {a.poolName}
+                                </span>
+                                <span className="shrink-0 text-[var(--muted)]">
+                                  {a.amount.toFixed(4)} {activeAutopilotToken.symbol} (
+                                  {(a.projectedPostDepositApyBps / 100).toFixed(2)}% net)
+                                </span>
+                              </div>
+                            ))}
+                            {splitPreview.optimizationGainYield > 0 && (
+                              <div className="text-[11px] font-medium text-[var(--ok-text)]">
+                                Extra yield from split vs. single pool: +
+                                {splitPreview.optimizationGainYield.toFixed(4)}{" "}
+                                {activeAutopilotToken.symbol} / yr
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <button
@@ -2012,8 +2114,10 @@ export default function SentinelYieldConsole() {
                           <div className="text-[var(--muted)] mt-0.5">Full rescue rule</div>
                         </div>
                         <div className="p-3 rounded-xl mono-subcard">
-                          <div className="font-semibold text-[var(--text)]">24/7</div>
-                          <div className="text-[var(--muted)] mt-0.5">On-chain proof</div>
+                          <div className="font-semibold text-[var(--text)]">
+                            {capabilities?.monitorActive ? "Watchdog Live" : loadingPools ? "Scanning..." : "Live Sync"}
+                          </div>
+                          <div className="text-[var(--muted)] mt-0.5">{pools.length} Vaults Tracked</div>
                         </div>
                       </div>
                     </div>
