@@ -244,7 +244,7 @@ Using ParticleCS's official **Sepolia `BasicFactory`**, **`BasicAccount`**, **`G
 - **Governed `BasicAccount`:** [`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`](https://sepolia.etherscan.io/address/0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11)
 - **Live `ALLOWED` Execution Proof (`approve` on whitelisted `MockUSDC`):** [`0x1aef06...82f55e`](https://sepolia.etherscan.io/tx/0x1aef0635853ac60db5d21432fa777ab482f312abd24a6fb93a6b24415c82f55e)
 - **Live `REJECTED` Rogue Call Proof (`transfer(0x...dEaD, 1000)` blocked on-chain):** `NoPermission: Caller 0x6FB09968970cA432D879448732fBEE2Da92766Dd does not have permission`
-- **Try It Live:** Open **Safety & Proofs** on [`sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app) and click **Allowed Action** vs **Blocked Action** (`POST /api/bloxchain/test`).
+- **Try It Live:** Open **Safety & Proofs** on [`sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app) and click **Test Allowed Move** vs **Test Blocked Move** (`POST /api/bloxchain/test`).
 - **Full Builder Feedback File:** See root-level [`FEEDBACK.md`](FEEDBACK.md) *(linked in our Bloxchain Builder Feedback submission)*.
 
 #### Developer Feedback & Long-Term Bloxchain Plan ([`FEEDBACK.md`](FEEDBACK.md))
@@ -281,7 +281,8 @@ Using ParticleCS's official **Sepolia `BasicFactory`**, **`BasicAccount`**, **`G
 .
 ├── contracts/                   # Hardhat Solidity contracts, tests & Sepolia setup scripts
 │   ├── contracts/               # SentinelAutopilotVaultV2, GuardedYieldPool, SentinelEnsResolver, MockUSDC
-│   ├── scripts/                 # deploy-pools, deploy-autopilot-vault-v2, setup-bloxchain, setup-ensv2, update-ensv2-records
+│   ├── scripts/                 # deploy-pools, deploy-upgraded-pools, deploy-autopilot-vault(-v2),
+│   │                            # setup-bloxchain, setup-ensv2, update-ensv2-records
 │   └── test/                    # GuardedYieldPool.test.ts, SentinelAutopilotVault.test.ts, SentinelAutopilotVaultV2.test.ts
 ├── agent/                       # Autonomous TypeScript/Express service (:4020)
 │   ├── src/                     # server, anomalyDetector, yieldOptimizer, poolDiscovery, poolMonitor, autopilotService,
@@ -301,6 +302,14 @@ Using ParticleCS's official **Sepolia `BasicFactory`**, **`BasicAccount`**, **`G
 ---
 
 ## 6. Setup & Quick Verification
+
+### 2-Minute Live Verification Walkthrough (No Local Setup Needed)
+1. **Open the Live Dashboard:** Visit [`https://sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app) and connect MetaMask on Ethereum Sepolia (optional—all live telemetry works in read-only mode too).
+2. **Test Multi-Pool Autopilot & Auto-Split:** On **Overview**, pick a token and amount to preview the dilution-aware APY split across healthy pools and deploy via `SentinelAutopilotVaultV2` in one flow.
+3. **Trigger a Real Exploit & `100%` Rescue:** Switch to **Live Demo**, run the 3-step Pool A/B crash test to watch an on-chain Sepolia drain get caught by the 25s watchdog—returning **100%** of Vault funds to your wallet and auto-restoring demo liquidity from Treasury.
+4. **Verify All Three Partner Integrations Live:** Open **Safety & Proofs** to click **Verify** on `sentinelyield.eth` (ENSv2), click **Test Allowed Move** vs **Test Blocked Move** (ParticleCS Bloxchain `BasicAccount`), click **Run Paid x402 Check** (`+0.25 HBAR` -> `-0.01 HBAR` net profit), and execute a live **Hedera SaucerSwap** swap logged to HCS Topic `0.0.11750161`.
+
+### Run Locally From Scratch
 
 Copy and fill out the `.env` templates from [`contracts/.env.example`](contracts/.env.example), [`agent/.env.example`](agent/.env.example), and [`web/.env.local.example`](web/.env.local.example), then run:
 
