@@ -70,8 +70,8 @@ SentinelYield operates its own Hedera Testnet account (`0.0.11073932`, live bala
 - **SentinelEnsResolver:** `0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`
 - **Owner Address:** [`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`](https://sepolia.etherscan.io/address/0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400)
 - **Live Text Records Set on Sepolia:**
-  - `agent.a2a` (`http://localhost:4020/.well-known/agent.json`): [`0x7c9dbe...239c8d`](https://sepolia.etherscan.io/tx/0x7c9dbe6be9dffd7209d6570dc32abbb8d8e1cbfb349039952ee914a471239c8d)
-  - `agent.mcp` (`http://localhost:4020/api/mcp`): [`0x6fcf86...92ff59`](https://sepolia.etherscan.io/tx/0x6fcf86624570557a43fd3c83b6c755b70dee6a630bff053c20991b1fe692ff59)
+  - `agent.a2a` (`https://sentinelyield-agent.onrender.com/.well-known/agent.json`): [`0x5d6452...100083`](https://sepolia.etherscan.io/tx/0x5d645269292ba3620cd156a97f34e85116974cee08456c24ed0bcbae00100083)
+  - `agent.mcp` (`https://sentinelyield-agent.onrender.com/api/mcp`): [`0x0b716b...424fb`](https://sepolia.etherscan.io/tx/0x0b716be8d5833554c99aec1bed7503c6b04ede2352e4f6b1c5288ff6ba0424fb)
   - `agent.registry`: [`0x03ee05...692731`](https://sepolia.etherscan.io/tx/0x03ee05dfcc0a9c541fec0edec6fa86054d4ea71d0d5d628f4db820eaca692731)
   - `agent.payment_assets`: [`0x19cfc6...ff982`](https://sepolia.etherscan.io/tx/0x19cfc62ae7ee4ef85dcca64fa88353d495013e68854cc338dd03b541410ff982)
   - `agent.operated_accounts`: [`0xcce64b...ea1e7`](https://sepolia.etherscan.io/tx/0xcce64ba950312a1e98d0771d8029397b9635161e72d800ce350231fc1f7ea1e7)
@@ -113,6 +113,7 @@ cd ../agent && npm install && npm test && npm run build && npm start
 cd ../web && npm install && npm run build && npm start
 ```
 
-- Web UI: `http://localhost:3000`
-- A2A Agent Card: `http://localhost:4020/.well-known/agent.json`
-- MCP JSON-RPC Endpoint: `POST http://localhost:4020/api/mcp`
+- **Live Agent Backend (Render):** `https://sentinelyield-agent.onrender.com`
+- **Live A2A Agent Card:** [`https://sentinelyield-agent.onrender.com/.well-known/agent.json`](https://sentinelyield-agent.onrender.com/.well-known/agent.json)
+- **Live MCP JSON-RPC Endpoint:** `POST https://sentinelyield-agent.onrender.com/api/mcp`
+- **Local Web UI:** `http://localhost:3000`
