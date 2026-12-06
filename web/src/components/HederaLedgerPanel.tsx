@@ -37,10 +37,12 @@ export function HederaLedgerPanel({
   const visibleRows = showAll ? filtered : filtered.slice(0, 5);
 
   return (
-    <section className="card-surface p-6 space-y-5">
+    <section className="mono-card rounded-2xl p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <Receipt className="w-5 h-5 text-[var(--accent)]" />
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[var(--surface-solid)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
+            <Receipt className="w-4 h-4 text-[var(--text)]" />
+          </div>
           <div>
             <h2 className="text-[17px] font-semibold text-[var(--text)]">
               Hedera x402 Revenue &amp; Cost Ledger
@@ -56,35 +58,35 @@ export function HederaLedgerPanel({
           type="button"
           onClick={onRunX402AutoPay}
           disabled={busyAction !== null}
-          className="btn-primary text-[13px] !px-4 !py-2 shrink-0"
+          className="mono-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px] font-medium shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
         >
           {busyAction === "x402" ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
           Run Paid x402 Check ({x402PriceHbar ?? 0.25} HBAR)
         </button>
       </div>
 
-      {/* 3 clean P&L summary boxes */}
+      {/* 3 crisp white/grey metric boxes */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="rounded-xl bg-[var(--bg)] p-4">
-          <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">Revenue Earned</p>
-          <p className="text-[20px] font-semibold text-[var(--safe)] mt-1 tabular-nums">
+        <div className="mono-subcard rounded-xl p-4">
+          <p className="text-[11px] uppercase tracking-wide text-[var(--faint)]">Revenue Earned</p>
+          <p className="text-[20px] font-semibold text-[var(--ok-text)] mt-1 tabular-nums">
             +{revenueHbar.toFixed(4)} HBAR
           </p>
         </div>
-        <div className="rounded-xl bg-[var(--bg)] p-4">
-          <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">
+        <div className="mono-subcard rounded-xl p-4">
+          <p className="text-[11px] uppercase tracking-wide text-[var(--faint)]">
             Compute &amp; HCS Spend
           </p>
-          <p className="text-[20px] font-semibold text-[var(--danger)] mt-1 tabular-nums">
+          <p className="text-[20px] font-semibold text-[var(--err-text)] mt-1 tabular-nums">
             -{costHbar.toFixed(4)} HBAR
           </p>
         </div>
-        <div className="rounded-xl bg-[var(--bg)] p-4 flex items-center justify-between gap-2">
+        <div className="mono-subcard rounded-xl p-4 flex items-center justify-between gap-2">
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">Net Profit</p>
+            <p className="text-[11px] uppercase tracking-wide text-[var(--faint)]">Net Profit</p>
             <p
               className={`text-[20px] font-semibold mt-1 tabular-nums ${
-                isProfitable ? "text-[var(--safe)]" : "text-[var(--text)]"
+                isProfitable ? "text-[var(--ok-text)]" : "text-[var(--text)]"
               }`}
             >
               {netProfitHbar >= 0 ? "+" : ""}
@@ -96,7 +98,7 @@ export function HederaLedgerPanel({
               href={`https://hashscan.io/testnet/topic/${pnlSummary.hcsTopicId}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline shrink-0"
+              className="mono-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium shrink-0"
             >
               HCS {pnlSummary.hcsTopicId} <ExternalLink className="w-3 h-3" />
             </a>
@@ -104,18 +106,16 @@ export function HederaLedgerPanel({
         </div>
       </div>
 
-      {/* Clean filter pills */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
+      {/* Filter pills & account link */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[var(--rule)]">
+        <div className="flex flex-wrap gap-2">
           {(["ALL", "REVENUE", "COST", "AUDIT"] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setFilter(tab)}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
-                filter === tab
-                  ? "bg-[var(--text)] text-[var(--surface)]"
-                  : "bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]"
+              className={`rounded-full px-3.5 py-1.5 text-[12px] font-medium cursor-pointer ${
+                filter === tab ? "mono-btn-primary" : "mono-btn-secondary"
               }`}
             >
               {tab === "ALL" ? `All (${ledger.length})` : tab.charAt(0) + tab.slice(1).toLowerCase()}
@@ -128,7 +128,7 @@ export function HederaLedgerPanel({
             href={`https://hashscan.io/testnet/account/${pnlSummary.hederaAccountId}`}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
+            className="mono-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium"
           >
             Agent {pnlSummary.hederaAccountId} ({pnlSummary.liveHbarBalance ?? "—"} HBAR){" "}
             <ExternalLink className="w-3 h-3" />
@@ -136,26 +136,26 @@ export function HederaLedgerPanel({
         )}
       </div>
 
-      {/* Compact ledger rows */}
+      {/* White inner rows contrasting against grey canvas */}
       <div className="space-y-2">
         {visibleRows.length === 0 ? (
-          <div className="rounded-xl bg-[var(--bg)] py-8 text-center text-[13px] text-[var(--muted)]">
+          <div className="mono-subcard rounded-xl py-8 text-center text-[13px] text-[var(--muted)]">
             No receipts yet — click Run Paid x402 Check above to record a live HashScan roundtrip.
           </div>
         ) : (
           visibleRows.map((row) => (
             <div
               key={row.id}
-              className="rounded-xl bg-[var(--bg)] px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
+              className="bg-[var(--surface-solid)] border border-[var(--border-subtle)] rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
             >
               <div className="min-w-0">
                 <p className="font-medium text-[var(--text)] truncate">{row.description}</p>
-                <p className="text-[11px] text-[var(--muted)] mt-0.5">{row.status}</p>
+                <p className="text-[11px] text-[var(--faint)] mt-0.5">{row.status}</p>
               </div>
               <div className="flex items-center gap-3 shrink-0">
                 <span
                   className={`font-semibold tabular-nums ${
-                    row.amountHbar >= 0 ? "text-[var(--safe)]" : "text-[var(--danger)]"
+                    row.amountHbar >= 0 ? "text-[var(--ok-text)]" : "text-[var(--err-text)]"
                   }`}
                 >
                   {row.amountHbar >= 0 ? "+" : ""}
@@ -166,7 +166,7 @@ export function HederaLedgerPanel({
                     href={row.hashscanUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
+                    className="mono-btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium"
                   >
                     HashScan <ExternalLink className="w-3 h-3" />
                   </a>
@@ -182,7 +182,7 @@ export function HederaLedgerPanel({
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
-            className="btn-secondary text-[12px] !px-4 !py-1.5"
+            className="mono-btn-secondary inline-flex items-center gap-1.5 rounded-xl text-[12px] font-medium px-4 py-1.5 cursor-pointer"
           >
             {showAll ? (
               <>

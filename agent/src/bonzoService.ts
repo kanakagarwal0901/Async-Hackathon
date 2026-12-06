@@ -98,6 +98,53 @@ export class BonzoHederaService {
     return { account, publicClient, walletClient };
   }
 
+  private async getSafeGasPrice(
+    publicClient: ReturnType<BonzoHederaService["getClients"]>["publicClient"]
+  ): Promise<bigint> {
+    try {
+      const price = await publicClient.getGasPrice();
+      if (price > 0n) return (price * 120n) / 100n;
+    } catch {
+      // Hashio intermittently fails gas price query; fall back safely above testnet minimum
+    }
+    return 2_200_000_000_000n;
+  }
+
+  private async writeContractWithRetry(
+    publicClient: ReturnType<BonzoHederaService["getClients"]>["publicClient"],
+    walletClient: ReturnType<BonzoHederaService["getClients"]>["walletClient"],
+    params: {
+      address: Address;
+      abi: readonly unknown[];
+      functionName: string;
+      args: readonly unknown[];
+      value?: bigint;
+      gas: bigint;
+    }
+  ): Promise<`0x${string}`> {
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const gasPrice = await this.getSafeGasPrice(publicClient);
+        return await walletClient.writeContract({
+          ...params,
+          gasPrice,
+        } as Parameters<typeof walletClient.writeContract>[0]);
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const transient =
+          msg.includes("Failed to retrieve gas price") ||
+          msg.includes("network fees") ||
+          msg.includes("429") ||
+          msg.includes("timeout");
+        if (!transient || attempt === 3) throw err;
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
+    }
+    throw lastErr;
+  }
+
   private async ensureTokensAssociated(): Promise<void> {
     const trimmed = this.privateKeyStr.trim();
     const client = Client.forTestnet();
@@ -228,7 +275,7 @@ export class BonzoHederaService {
         }
 
         const valueWeibar = parseEther((Number(tinybarsIn) / 1e8).toFixed(8));
-        txHash = await walletClient.writeContract({
+        txHash = await this.writeContractWithRetry(publicClient, walletClient, {
           address: SAUCERSWAP_ROUTER_ADDRESS,
           abi: SAUCERSWAP_ROUTER_ABI,
           functionName: "swapExactETHForTokens",
@@ -259,7 +306,7 @@ export class BonzoHederaService {
           args: [account.address, SAUCERSWAP_ROUTER_ADDRESS],
         });
         if (allowance < swapIn) {
-          const approveHash = await walletClient.writeContract({
+          const approveHash = await this.writeContractWithRetry(publicClient, walletClient, {
             address: SAUCE_TOKEN_ADDRESS,
             abi: ERC20_ABI,
             functionName: "approve",
@@ -284,7 +331,7 @@ export class BonzoHederaService {
           amountOutMin = 1n;
         }
 
-        txHash = await walletClient.writeContract({
+        txHash = await this.writeContractWithRetry(publicClient, walletClient, {
           address: SAUCERSWAP_ROUTER_ADDRESS,
           abi: SAUCERSWAP_ROUTER_ABI,
           functionName: "swapExactTokensForETH",
