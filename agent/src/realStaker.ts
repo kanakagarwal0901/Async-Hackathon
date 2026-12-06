@@ -14,7 +14,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { PoolSnapshot } from "./anomalyDetector.js";
-import { PROTOCOL_REGISTRIES } from "./poolDiscovery.js";
+import { getTreasuryAddress, PROTOCOL_REGISTRIES } from "./poolDiscovery.js";
 
 const ERC20_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
@@ -859,7 +859,7 @@ export class RealPoolStaker {
   }
 
   /**
-   * Executes GuardedYieldPool.simulateExploitDrain(drainBps, signer) live on Sepolia so judges can
+   * Executes GuardedYieldPool.simulateExploitDrain(drainBps, treasuryOrSigner) live on Sepolia so judges can
    * witness genuine on-chain TVL collapse triggering Tier 1/2/3 auto-withdrawal.
    */
   public async triggerDemoExploitDrain(
@@ -868,6 +868,7 @@ export class RealPoolStaker {
   ): Promise<{
     txHash: Hex;
     etherscanUrl: string;
+    drainSink: Address;
     liquidityBefore: number;
     liquidityAfter: number;
     drainedAmount: number;
@@ -878,6 +879,7 @@ export class RealPoolStaker {
     const { account, publicClient, walletClient } = this.getSigner();
     const decimals = pool.decimals ?? 6;
     const poolAddress = pool.address as Address;
+    const drainSink = getTreasuryAddress() ?? account.address;
 
     const beforeRaw = await publicClient.readContract({
       address: poolAddress,
@@ -890,7 +892,7 @@ export class RealPoolStaker {
       address: poolAddress,
       abi: GUARDED_POOL_ABI,
       functionName: "simulateExploitDrain",
-      args: [clampedBps, account.address],
+      args: [clampedBps, drainSink],
       account,
       chain: sepolia,
     });
@@ -907,6 +909,7 @@ export class RealPoolStaker {
     return {
       txHash,
       etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+      drainSink,
       liquidityBefore,
       liquidityAfter,
       drainedAmount: Math.max(0, liquidityBefore - liquidityAfter),

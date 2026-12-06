@@ -39,6 +39,7 @@ interface ExploitRescueReport {
   demoStakeEtherscanUrl?: string;
   drainTxHash: string;
   drainEtherscanUrl: string;
+  drainSink?: string;
   liquidityBefore: number;
   liquidityAfter: number;
   drainedAmount: number;
@@ -543,6 +544,12 @@ export function DemoLabPanel({
                 Liquidity: {exploitReport.liquidityBefore.toFixed(2)} &rarr;{" "}
                 {exploitReport.liquidityAfter.toFixed(2)}
               </div>
+              {exploitReport.drainSink && (
+                <div className="text-[11px] text-[var(--muted)] mt-0.5">
+                  Drained &rarr; Treasury {exploitReport.drainSink.slice(0, 6)}...
+                  {exploitReport.drainSink.slice(-4)}
+                </div>
+              )}
               <a
                 href={exploitReport.drainEtherscanUrl}
                 target="_blank"

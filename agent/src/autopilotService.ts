@@ -14,21 +14,19 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { AnomalyEvaluation, PoolSnapshot, RiskPolicy } from "./anomalyDetector.js";
-import { getAutopilotVaultAddress, PROTOCOL_REGISTRIES } from "./poolDiscovery.js";
+import { getAutopilotVaultAddress, getTreasuryAddress, PROTOCOL_REGISTRIES } from "./poolDiscovery.js";
 import { optimizePortfolioSplit, PortfolioSplitPlan, SplitAllocation } from "./yieldOptimizer.js";
 
 const ERC20_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function transferFrom(address from, address to, uint256 amount) returns (bool)",
 ]);
 
 const AAVE_FAUCET_ABI = parseAbi([
   "function mint(address token, address to, uint256 amount) returns (uint256)",
-]);
-
-const MOCK_USDC_FAUCET_ABI = parseAbi([
-  "function faucet(address to, uint256 amount)",
 ]);
 
 const AUTOPILOT_VAULT_V2_ABI = [
@@ -719,31 +717,125 @@ export class AutopilotService {
     callerAddress: Address;
     pool: PoolSnapshot;
     amount: number;
-  }): Promise<{ txHash: Hex; etherscanUrl: string; symbol: string; amount: number }> {
+  }): Promise<{ txHash: Hex; etherscanUrl: string; symbol: string; amount: number; sourceAccount?: Address }> {
     const { account, publicClient, walletClient } = this.getGuardianClients();
     const { callerAddress, pool, amount } = params;
     if (!pool.tokenAddress) throw new Error("Missing token address for faucet.");
     const decimals = pool.decimals ?? 18;
     const rawAmount = parseUnits(amount.toString(), decimals);
 
-    const txHash =
-      pool.protocol === "GuardedYieldPool"
-        ? await walletClient.writeContract({
-            address: pool.tokenAddress as Address,
-            abi: MOCK_USDC_FAUCET_ABI,
-            functionName: "faucet",
-            args: [callerAddress, rawAmount],
-            account,
+    if (pool.protocol === "GuardedYieldPool") {
+      const treasury = getTreasuryAddress() ?? account.address;
+      const tokenAddr = pool.tokenAddress as Address;
+
+      const rawTreasuryKey = (process.env.TREASURY_PRIVATE_KEY || "").trim();
+      if (rawTreasuryKey) {
+        const tHex = (rawTreasuryKey.startsWith("0x") ? rawTreasuryKey : `0x${rawTreasuryKey}`) as Hex;
+        const tAccount = privateKeyToAccount(tHex);
+        if (tAccount.address.toLowerCase() === treasury.toLowerCase()) {
+          const tWallet = createWalletClient({
+            account: tAccount,
             chain: sepolia,
-          })
-        : await walletClient.writeContract({
-            address: PROTOCOL_REGISTRIES.aaveV3Sepolia.faucet,
-            abi: AAVE_FAUCET_ABI,
-            functionName: "mint",
-            args: [pool.tokenAddress as Address, callerAddress, rawAmount],
-            account,
+            transport: http(process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com", {
+              timeout: 30_000,
+            }),
+          });
+          const tBal = await publicClient.readContract({
+            address: tokenAddr,
+            abi: ERC20_ABI,
+            functionName: "balanceOf",
+            args: [treasury],
+          });
+          if (tBal < rawAmount) {
+            throw new Error(
+              `Treasury (${treasury}) holds only ${Number(formatUnits(tBal, decimals)).toFixed(2)} ${pool.symbol}; cannot dispense ${amount} ${pool.symbol}.`
+            );
+          }
+          const txHash = await tWallet.writeContract({
+            address: tokenAddr,
+            abi: ERC20_ABI,
+            functionName: "transfer",
+            args: [callerAddress, rawAmount],
+            account: tAccount,
             chain: sepolia,
           });
+          await publicClient.waitForTransactionReceipt({ hash: txHash });
+          return {
+            txHash,
+            etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+            symbol: pool.symbol ?? "mUSDC",
+            amount,
+            sourceAccount: treasury,
+          };
+        }
+      }
+
+      const [tBal, allowance] = await Promise.all([
+        publicClient.readContract({
+          address: tokenAddr,
+          abi: ERC20_ABI,
+          functionName: "balanceOf",
+          args: [treasury],
+        }),
+        treasury.toLowerCase() === account.address.toLowerCase()
+          ? Promise.resolve(maxUint256)
+          : publicClient.readContract({
+              address: tokenAddr,
+              abi: ERC20_ABI,
+              functionName: "allowance",
+              args: [treasury, account.address],
+            }),
+      ]);
+
+      if (tBal < rawAmount) {
+        throw new Error(
+          `Treasury (${treasury}) holds only ${Number(formatUnits(tBal, decimals)).toFixed(2)} ${pool.symbol}; cannot dispense ${amount} ${pool.symbol}.`
+        );
+      }
+
+      if (treasury.toLowerCase() !== account.address.toLowerCase() && allowance < rawAmount) {
+        throw new Error(
+          `Treasury (${treasury}) must approve agent relayer (${account.address}) to transfer ${pool.symbol}. Connect ${treasury.slice(0, 6)}...${treasury.slice(-4)} in MetaMask and click "Authorize Treasury Faucet" once.`
+        );
+      }
+
+      const txHash =
+        treasury.toLowerCase() === account.address.toLowerCase()
+          ? await walletClient.writeContract({
+              address: tokenAddr,
+              abi: ERC20_ABI,
+              functionName: "transfer",
+              args: [callerAddress, rawAmount],
+              account,
+              chain: sepolia,
+            })
+          : await walletClient.writeContract({
+              address: tokenAddr,
+              abi: ERC20_ABI,
+              functionName: "transferFrom",
+              args: [treasury, callerAddress, rawAmount],
+              account,
+              chain: sepolia,
+            });
+      await publicClient.waitForTransactionReceipt({ hash: txHash });
+
+      return {
+        txHash,
+        etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+        symbol: pool.symbol ?? "mUSDC",
+        amount,
+        sourceAccount: treasury,
+      };
+    }
+
+    const txHash = await walletClient.writeContract({
+      address: PROTOCOL_REGISTRIES.aaveV3Sepolia.faucet,
+      abi: AAVE_FAUCET_ABI,
+      functionName: "mint",
+      args: [pool.tokenAddress as Address, callerAddress, rawAmount],
+      account,
+      chain: sepolia,
+    });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
 
     return {
@@ -751,6 +843,90 @@ export class AutopilotService {
       etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
       symbol: pool.symbol ?? "TOKEN",
       amount,
+    };
+  }
+
+  public async getTreasuryFaucetStatus(tokenAddress: Address, decimals = 6): Promise<{
+    treasuryAddress: Address | null;
+    agentSpenderAddress: Address | null;
+    tokenAddress: Address;
+    treasuryBalance: number;
+    allowance: number;
+    faucetReady: boolean;
+  }> {
+    const treasuryAddress = getTreasuryAddress();
+    const rawKey = (process.env.SEPOLIA_PRIVATE_KEY || "").trim();
+    const agentSpenderAddress = rawKey
+      ? privateKeyToAccount((rawKey.startsWith("0x") ? rawKey : `0x${rawKey}`) as Hex).address
+      : null;
+
+    if (!treasuryAddress) {
+      return {
+        treasuryAddress: null,
+        agentSpenderAddress,
+        tokenAddress,
+        treasuryBalance: 0,
+        allowance: 0,
+        faucetReady: false,
+      };
+    }
+
+    const publicClient = this.getPublicClient();
+    const [balRaw, allowRaw] = await Promise.all([
+      publicClient.readContract({
+        address: tokenAddress,
+        abi: ERC20_ABI,
+        functionName: "balanceOf",
+        args: [treasuryAddress],
+      }),
+      !agentSpenderAddress || treasuryAddress.toLowerCase() === agentSpenderAddress.toLowerCase()
+        ? Promise.resolve(maxUint256)
+        : publicClient.readContract({
+            address: tokenAddress,
+            abi: ERC20_ABI,
+            functionName: "allowance",
+            args: [treasuryAddress, agentSpenderAddress],
+          }),
+    ]);
+
+    const treasuryBalance = Number(formatUnits(balRaw, decimals));
+    const allowance = allowRaw === maxUint256 ? Infinity : Number(formatUnits(allowRaw, decimals));
+    const rawTreasuryKey = (process.env.TREASURY_PRIVATE_KEY || "").trim();
+    const hasKeyForTreasury = Boolean(
+      rawTreasuryKey &&
+        privateKeyToAccount(
+          (rawTreasuryKey.startsWith("0x") ? rawTreasuryKey : `0x${rawTreasuryKey}`) as Hex
+        ).address.toLowerCase() === treasuryAddress.toLowerCase()
+    );
+
+    return {
+      treasuryAddress,
+      agentSpenderAddress,
+      tokenAddress,
+      treasuryBalance,
+      allowance: Number.isFinite(allowance) ? allowance : 1e12,
+      faucetReady: treasuryBalance > 0 && (hasKeyForTreasury || allowance > 0),
+    };
+  }
+
+  public prepareTreasuryApproveTx(tokenAddress: Address): {
+    to: Address;
+    data: Hex;
+    valueHex: Hex;
+    treasuryAddress: Address | null;
+    spenderAddress: Address;
+  } {
+    const { account } = this.getGuardianClients();
+    return {
+      to: tokenAddress,
+      data: encodeFunctionData({
+        abi: ERC20_ABI,
+        functionName: "approve",
+        args: [account.address, maxUint256],
+      }),
+      valueHex: "0x0",
+      treasuryAddress: getTreasuryAddress(),
+      spenderAddress: account.address,
     };
   }
 }

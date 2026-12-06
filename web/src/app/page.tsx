@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   Lock,
@@ -13,7 +12,6 @@ import {
   Wallet,
 } from "lucide-react";
 import { AppleNav } from "@/components/AppleNav";
-import { AppleProductTour } from "@/components/AppleProductTour";
 import { DemoLabPanel } from "@/components/DemoLabPanel";
 import { EnsGuardrailPanel } from "@/components/EnsGuardrailPanel";
 import { HederaLedgerPanel } from "@/components/HederaLedgerPanel";
@@ -127,6 +125,7 @@ export default function SentinelYieldConsole() {
   const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
   const [sepoliaAccount, setSepoliaAccount] = useState<string>("");
   const [agentSepoliaAccount, setAgentSepoliaAccount] = useState<string>("");
+  const [treasuryAddress, setTreasuryAddress] = useState<string>("");
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
   const [bloxchainAccount, setBloxchainAccount] = useState<string>(
     process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || ""
@@ -396,6 +395,7 @@ export default function SentinelYieldConsole() {
       if (data.autopilotVaultAddress) setAutopilotVaultAddress(String(data.autopilotVaultAddress));
       if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
       if (data.sepoliaAddress) setAgentSepoliaAccount(String(data.sepoliaAddress));
+      if (data.treasuryAddress) setTreasuryAddress(String(data.treasuryAddress));
     } catch {
       // Agent offline on hosted demo
     }
@@ -1355,10 +1355,13 @@ export default function SentinelYieldConsole() {
         return;
       }
       if (data.state) applyAgentState(data.state);
+      const src = data.faucet.sourceAccount
+        ? `Transferred from Treasury ${String(data.faucet.sourceAccount).slice(0, 6)}...${String(data.faucet.sourceAccount).slice(-4)}. `
+        : "";
       setActionBanner({
         tone: "success",
         title: `Sent ${data.faucet.amount} ${data.faucet.symbol} to Your MetaMask`,
-        detail: "Agent covered Sepolia gas. Ready to invest with 1 confirmation.",
+        detail: `${src}Agent covered Sepolia gas. Ready to invest with 1 confirmation.`,
         etherscanUrl: data.faucet.etherscanUrl,
       });
     } catch (err) {
@@ -1366,6 +1369,54 @@ export default function SentinelYieldConsole() {
         tone: "error",
         title: "Test Token Mint Failed",
         detail: err instanceof Error ? err.message : "Agent unreachable.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleApproveTreasuryFaucet = async () => {
+    if (!connectedWallet) return;
+    const eth = getEthereumProvider();
+    if (!eth) return;
+    setBusyAction("approve-treasury");
+    setActionBanner(null);
+    try {
+      const prepRes = await fetch(`${AGENT_URL}/api/treasury/prepare-approve`, {
+        method: "POST",
+      });
+      const prep = await prepRes.json();
+      if (!prepRes.ok) {
+        setActionBanner({
+          tone: "error",
+          title: "Treasury Approval Failed",
+          detail: prep.error || "Could not prepare approve transaction.",
+        });
+        return;
+      }
+      const txHash = (await eth.request({
+        method: "eth_sendTransaction",
+        params: [
+          {
+            from: connectedWallet,
+            to: prep.to,
+            data: prep.data,
+            value: prep.valueHex,
+          },
+        ],
+      })) as string;
+      await waitForEvmReceipt(eth, txHash);
+      setActionBanner({
+        tone: "success",
+        title: "Treasury Faucet Authorized",
+        detail: `Treasury (${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}) can now dispense mUSDC directly to any user via the faucet button.`,
+        etherscanUrl: `https://sepolia.etherscan.io/tx/${txHash}`,
+      });
+    } catch (err) {
+      setActionBanner({
+        tone: "error",
+        title: "Treasury Approval Cancelled",
+        detail: err instanceof Error ? err.message : "Transaction rejected.",
       });
     } finally {
       setBusyAction(null);
@@ -1541,170 +1592,43 @@ export default function SentinelYieldConsole() {
           </div>
         )}
 
-        {/* OVERVIEW TAB — Frosted Apple Glass + Minimal Semantic Green/Red */}
+        {/* OVERVIEW TAB — Clean Minimalist Workspace */}
         {activeTab === "overview" && (
           <div className="space-y-6 anim-tab">
-            {/* Band 1: Apple Minimalist Frosted Glass Hero Showcase */}
-            <section className="mono-card rounded-2xl p-6 sm:p-10 anim-rise">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-7 space-y-5">
-                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--muted)]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok-dot)] pulse-dot-mono" />
-                    <span>Autonomous Vault Protection</span>
-                  </div>
-
-                  <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.12] text-[var(--text)]">
-                    Smart savings that protect themselves.
-                  </h1>
-                  <p className="text-[15px] sm:text-[17px] text-[var(--muted)] leading-relaxed max-w-[560px]">
-                    No complicated DeFi charts needed. Put your funds in once—our automated guardian
-                    picks the safest high-earning vault and pulls your money out if a vault starts
-                    losing cash.
-                  </p>
-
-                  {/* 3 Plain Live Metrics */}
-                  <div className="pt-1 flex flex-wrap items-center gap-2.5 text-[13px] tabular-nums">
-                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
-                      <strong className="font-semibold">
-                        {loadingPools && pools.length === 0 ? "..." : pools.length}
-                      </strong>{" "}
-                      <span className="text-[var(--muted)]">Vaults Checked Live</span>
-                    </span>
-                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
-                      <strong className="font-semibold text-[var(--err-text)]">
-                        {loadingPools && pools.length === 0 ? "..." : criticalPools.length}
-                      </strong>{" "}
-                      <span className="text-[var(--muted)]">Unsafe Vaults Skipped</span>
-                    </span>
-                    <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
-                      <strong className="font-semibold text-[var(--ok-text)]">
-                        {policy ? `${policy.maxTvlDropPct}%` : "—"}
-                      </strong>{" "}
-                      <span className="text-[var(--muted)]">Auto-Rescue Rule</span>
-                    </span>
-                  </div>
-                </div>
-
-                {/* Right: Live "Top Pick" Quick Preview Card inside Hero */}
-                <div className="lg:col-span-5 mono-subcard mono-card-interactive rounded-xl p-6 space-y-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] text-[var(--muted)]">Best Safe Vault Right Now</span>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full status-ok-pill text-[11px] font-medium whitespace-nowrap shrink-0">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Verified Safe
-                    </span>
-                  </div>
-
-                  {bestStakeablePool ? (
-                    <>
-                      <div className="flex items-baseline justify-between gap-4">
-                        <div>
-                          <div className="text-[22px] font-semibold text-[var(--text)]">
-                            {bestStakeablePool.symbol} Savings
-                          </div>
-                          <div className="text-[13px] text-[var(--muted)]">
-                            via {bestStakeablePool.protocol}
-                          </div>
-                        </div>
-                        <div className="text-right tabular-nums">
-                          <div className="text-[32px] font-semibold text-[var(--text)] leading-none">
-                            {(bestStakeablePool.apyBps / 100).toFixed(2)}%
-                          </div>
-                          <div className="text-[12px] text-[var(--faint)] mt-1">yearly return</div>
-                        </div>
-                      </div>
-
-                      <div className="p-3.5 rounded-xl bg-[var(--surface)] border border-[var(--border-subtle)] flex items-center justify-between text-[13px] tabular-nums">
-                        <span className="text-[var(--muted)]">Available Cash</span>
-                        <span className="font-semibold text-[var(--text)]">
-                          {formatCash(bestStakeablePool.availableLiquidity)}{" "}
-                          {bestStakeablePool.symbol}
-                        </span>
-                      </div>
-
-                      {connectedWallet ? (
-                        (() => {
-                          const heroTok =
-                            autopilotTokens.find(
-                              (t) =>
-                                t.symbol.toUpperCase() === bestStakeablePool.symbol.toUpperCase() ||
-                                (bestStakeablePool.symbol.toUpperCase() === "WETH" && t.symbol === "ETH")
-                            ) ?? null;
-                          const heroBal = heroTok?.walletBalance ?? 0;
-                          const heroDefaultNum =
-                            activeAutopilotToken?.symbol.toUpperCase() ===
-                              bestStakeablePool.symbol.toUpperCase() && Number(stakeAmount) > 0
-                              ? Number(stakeAmount)
-                              : heroBal > 0
-                                ? Number((heroBal * 0.5).toFixed(4))
-                                : 0;
-                          return heroDefaultNum > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleAutopilotInvest(bestStakeablePool.symbol, heroDefaultNum)
-                              }
-                              disabled={busyAction !== null}
-                              className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
-                            >
-                              <span>
-                                {busyAction?.startsWith("autopilot-invest-")
-                                  ? "AI Deploying..."
-                                  : `Let AI Invest ${heroDefaultNum} ${bestStakeablePool.symbol}`}
-                              </span>
-                              <ArrowRight className="w-4 h-4 cta-arrow" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleMintTestTokens(bestStakeablePool.symbol)}
-                              disabled={busyAction !== null || bestStakeablePool.symbol === "WETH"}
-                              className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
-                            >
-                              <span>
-                                {bestStakeablePool.symbol === "WETH"
-                                  ? `No ${bestStakeablePool.symbol} in Wallet`
-                                  : `Get Free Sepolia ${bestStakeablePool.symbol}`}
-                              </span>
-                              <ArrowRight className="w-4 h-4 cta-arrow" />
-                            </button>
-                          );
-                        })()
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void connectBrowserWallet()}
-                          disabled={busyAction !== null}
-                          className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
-                        >
-                          <span>Connect MetaMask to Start Autopilot</span>
-                          <ArrowRight className="w-4 h-4 cta-arrow" />
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <div className="py-6 text-[14px] text-[var(--muted)]">
-                      {loadingPools
-                        ? "Scanning live savings vaults..."
-                        : "Waiting for a healthy vault to open."}
-                    </div>
-                  )}
-                </div>
+            {/* Compact Top Header Strip */}
+            <section className="mono-card rounded-2xl px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4 anim-rise">
+              <div className="space-y-1 max-w-xl">
+                <h1 className="text-[22px] sm:text-[26px] font-semibold tracking-[-0.025em] text-[var(--text)]">
+                  Smart savings that protect themselves.
+                </h1>
+                <p className="text-[14px] text-[var(--muted)]">
+                  Pick a token and amount—AI splits across safe pools for maximum yield and exits
+                  automatically on crashes.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[12px] tabular-nums shrink-0">
+                <span className="px-3 py-1.5 rounded-full mono-subcard text-[var(--text)]">
+                  <strong>{loadingPools && pools.length === 0 ? "..." : pools.length}</strong> Vaults Live
+                </span>
+                {bestStakeablePool && (
+                  <span className="px-3 py-1.5 rounded-full status-ok-pill font-medium">
+                    Top Safe APY: {(bestStakeablePool.apyBps / 100).toFixed(2)}% ({bestStakeablePool.symbol})
+                  </span>
+                )}
               </div>
             </section>
 
-            {/* Band 2: Zero-Friction AI Autopilot Workspace ("Select Token & Amount" + "Withdraw") */}
+            {/* Band 2: Zero-Friction AI Autopilot Workspace ("Invest" + "Your AI-Managed Funds") */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Left: Pure Token & Amount Selector — AI Handles Everything Else */}
               <section className="lg:col-span-6 mono-card mono-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5 anim-rise anim-d1">
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-[20px] font-semibold text-[var(--text)] tracking-tight">
+                    <h2 className="text-[19px] font-semibold text-[var(--text)] tracking-tight">
                       1. Choose Token &amp; Amount to Invest
                     </h2>
-                    <p className="text-[14px] text-[var(--muted)] mt-1">
-                      Only choose what token and how much to stake. Our AI agent automatically picks
-                      the safest yield pool, rebalances, and rescues your funds 24/7.
+                    <p className="text-[13px] text-[var(--muted)] mt-0.5">
+                      AI automatically splits deposits across pools to maximize yield and protects 24/7.
                     </p>
                   </div>
 
@@ -1765,21 +1689,45 @@ export default function SentinelYieldConsole() {
                           ))}
                         </select>
 
-                        {activeAutopilotToken.walletBalance <= 0 && activeAutopilotToken.symbol !== "ETH" && (
-                          <div className="pt-1 flex items-center justify-between gap-2 text-[12px]">
+                        {activeAutopilotToken.symbol !== "ETH" && (
+                          <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[12px]">
                             <span className="text-[var(--faint)]">
-                              Balance is 0 {activeAutopilotToken.symbol} in MetaMask.
+                              {activeAutopilotToken.walletBalance <= 0
+                                ? `Balance is 0 ${activeAutopilotToken.symbol} in MetaMask.`
+                                : treasuryAddress &&
+                                    activeAutopilotToken.fallbackPool.protocol === "GuardedYieldPool"
+                                  ? `Treasury: ${treasuryAddress.slice(0, 6)}...${treasuryAddress.slice(-4)}`
+                                  : "Need more test tokens?"}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => void handleMintTestTokens(activeAutopilotToken.symbol)}
-                              disabled={busyAction !== null}
-                              className="text-[var(--text)] font-medium hover:underline underline-offset-4 disabled:opacity-45"
-                            >
-                              {busyAction === `faucet-${activeAutopilotToken.symbol}`
-                                ? "Sending test tokens..."
-                                : `Get free Sepolia ${activeAutopilotToken.symbol}`}
-                            </button>
+                            <div className="flex items-center gap-3">
+                              {treasuryAddress &&
+                                connectedWallet &&
+                                treasuryAddress.toLowerCase() === connectedWallet.toLowerCase() &&
+                                activeAutopilotToken.fallbackPool.protocol === "GuardedYieldPool" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleApproveTreasuryFaucet()}
+                                    disabled={busyAction !== null}
+                                    className="text-[var(--ok-text)] font-medium hover:underline underline-offset-4 disabled:opacity-45"
+                                  >
+                                    {busyAction === "approve-treasury"
+                                      ? "Authorizing..."
+                                      : "Authorize Treasury Faucet"}
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => void handleMintTestTokens(activeAutopilotToken.symbol)}
+                                disabled={busyAction !== null}
+                                className="text-[var(--text)] font-medium hover:underline underline-offset-4 disabled:opacity-45"
+                              >
+                                {busyAction === `faucet-${activeAutopilotToken.symbol}`
+                                  ? "Sending tokens..."
+                                  : activeAutopilotToken.fallbackPool.protocol === "GuardedYieldPool"
+                                    ? `Get ${activeAutopilotToken.symbol} from Treasury`
+                                    : `Get free Sepolia ${activeAutopilotToken.symbol}`}
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1855,41 +1803,30 @@ export default function SentinelYieldConsole() {
                         </div>
                       </div>
 
-                      {/* Read-only Live AI Multi-Pool Profit Optimization Preview */}
+                      {/* Clean AI Allocation Plan Preview */}
                       <div className="rounded-xl mono-subcard p-3.5 text-[12px] text-[var(--muted)] space-y-2">
-                        <div className="flex items-start gap-2">
-                          <ShieldCheck
-                            className={`w-4 h-4 shrink-0 mt-0.5 ${
-                              activeAutopilotToken.bestSafePool ? "text-[var(--ok-text)]" : "text-[var(--text)]"
-                            }`}
-                          />
-                          <span>
-                            {splitPreview ? (
-                              <>
-                                <strong className="text-[var(--text)]">
-                                  {splitPreview.strategy === "MULTI_POOL_SPLIT"
-                                    ? `AI Profit-Maximizing Split (${(splitPreview.blendedApyBps / 100).toFixed(2)}% blended APY):`
-                                    : splitPreview.strategy === "SINGLE_POOL_OPTIMAL"
-                                      ? `AI Optimal Pool (${(splitPreview.blendedApyBps / 100).toFixed(2)}% net APY):`
-                                      : "Guard Safe Standby:"}
-                                </strong>{" "}
-                                {splitPreview.summary}
-                              </>
-                            ) : activeAutopilotToken.bestSafePool ? (
-                              <>
-                                <strong className="text-[var(--text)]">AI Autopilot Active:</strong>{" "}
-                                Computing real-time optimal allocation for{" "}
-                                {activeAutopilotToken.symbol}...
-                              </>
-                            ) : (
-                              <>
-                                <strong className="text-[var(--text)]">Guard Safe Standby:</strong>{" "}
-                                Live {activeAutopilotToken.symbol} pools currently trigger safety
-                                guards. AI will hold in Protected Vault Standby and auto-deploy
-                                when safe.
-                              </>
-                            )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
+                            <ShieldCheck
+                              className={`w-4 h-4 shrink-0 ${
+                                activeAutopilotToken.bestSafePool ? "text-[var(--ok-text)]" : "text-[var(--text)]"
+                              }`}
+                            />
+                            {splitPreview
+                              ? splitPreview.strategy === "MULTI_POOL_SPLIT"
+                                ? `AI Multi-Pool Split`
+                                : splitPreview.strategy === "SINGLE_POOL_OPTIMAL"
+                                  ? `Optimal Safe Pool`
+                                  : `Safe Standby`
+                              : activeAutopilotToken.bestSafePool
+                                ? "Enter amount to preview AI split"
+                                : "Safe Vault Standby"}
                           </span>
+                          {splitPreview && (
+                            <span className="tabular-nums font-medium text-[var(--text)]">
+                              {(splitPreview.blendedApyBps / 100).toFixed(2)}% net APY
+                            </span>
+                          )}
                         </div>
                         {splitPreview && splitPreview.allocations.length > 0 && (
                           <div className="pt-2 border-t border-[var(--rule)] space-y-1.5 tabular-nums">
@@ -1902,18 +1839,10 @@ export default function SentinelYieldConsole() {
                                   {a.sharePct}% &rarr; {a.poolName}
                                 </span>
                                 <span className="shrink-0 text-[var(--muted)]">
-                                  {a.amount.toFixed(4)} {activeAutopilotToken.symbol} (
-                                  {(a.projectedPostDepositApyBps / 100).toFixed(2)}% net)
+                                  {a.amount.toFixed(2)} {activeAutopilotToken.symbol}
                                 </span>
                               </div>
                             ))}
-                            {splitPreview.optimizationGainYield > 0 && (
-                              <div className="text-[11px] font-medium text-[var(--ok-text)]">
-                                Extra yield from split vs. single pool: +
-                                {splitPreview.optimizationGainYield.toFixed(4)}{" "}
-                                {activeAutopilotToken.symbol} / yr
-                              </div>
-                            )}
                           </div>
                         )}
                       </div>
@@ -1932,36 +1861,21 @@ export default function SentinelYieldConsole() {
                   ) : (
                     <div className="p-5 rounded-xl mono-subcard text-[14px] text-[var(--muted)]">
                       {loadingPools
-                        ? "Scanning live tokens across networks..."
+                        ? "Scanning live tokens..."
                         : "Waiting for network discovery."}
                     </div>
                   )}
                 </div>
 
-                <div className="space-y-3">
-                  {criticalPools.length > 0 && (
-                    <div className="flex items-start gap-2.5 rounded-xl status-err-pill p-3.5 text-[13px]">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--err-text)]" />
-                      <span>
-                        <strong className="text-[var(--err-text)]">
-                          AI Guard Blocked {criticalPools.length} Risky Vaults:
-                        </strong>{" "}
-                        <span className="text-[var(--muted)]">
-                          Overloaded or unstable pools are bypassed automatically so your funds stay safe.
-                        </span>
-                      </span>
-                    </div>
-                  )}
-                  <div className="pt-3 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
-                    <span>AI handles vault picking, rebalancing &amp; rescue</span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("vaults")}
-                      className="text-[var(--text)] font-medium hover:underline underline-offset-4"
-                    >
-                      Inspect all vaults &rarr;
-                    </button>
-                  </div>
+                <div className="pt-3 border-t border-[var(--rule)] flex flex-wrap items-center justify-between gap-2 text-[13px] text-[var(--muted)]">
+                  <span>Auto-rebalanced &amp; guarded 24/7</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("vaults")}
+                    className="text-[var(--text)] font-medium hover:underline underline-offset-4"
+                  >
+                    All vaults &rarr;
+                  </button>
                 </div>
               </section>
 
@@ -2202,36 +2116,14 @@ export default function SentinelYieldConsole() {
                         <ShieldCheck className="w-7 h-7 text-[var(--text)] mx-auto icon-lift" />
                         <div className="text-[15px] font-semibold text-[var(--text)]">
                           {connectedWallet
-                            ? "Ready to protect your first deposit"
-                            : "Connect MetaMask to see your AI-managed positions"}
+                            ? "No active deposits yet"
+                            : "Connect MetaMask to view your funds"}
                         </div>
                         <p className="text-[13px] text-[var(--muted)] max-w-sm mx-auto">
                           {connectedWallet
-                            ? "Pick a token & amount on the left. Once confirmed in MetaMask, your funds appear here with 24/7 AI protection and 1-click withdrawal."
-                            : "No wallet is connected yet. Connect MetaMask to load your live on-chain deposits, AI pool splits, and 1-click withdrawals."}
+                            ? "Invest any token on the left—AI splits it safely and protects it 24/7."
+                            : "Your live on-chain positions, pool splits, and 1-click withdrawals appear here."}
                         </p>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2.5 text-center text-[12px] tabular-nums">
-                        <div className="p-3 rounded-xl mono-subcard">
-                          <div className="font-semibold text-[var(--text)]">
-                            {policy ? `${policy.fastVelocityDropPct}%` : "—"} in{" "}
-                            {policy ? `${Math.round(policy.fastVelocityWindowMs / 60000)}m` : "—"}
-                          </div>
-                          <div className="text-[var(--muted)] mt-0.5">Early caution exit</div>
-                        </div>
-                        <div className="p-3 rounded-xl mono-subcard">
-                          <div className="font-semibold text-[var(--text)]">
-                            {policy ? `${policy.maxTvlDropPct}%` : "—"} in{" "}
-                            {policy ? `${Math.round(policy.windowMs / 60000)}m` : "—"}
-                          </div>
-                          <div className="text-[var(--muted)] mt-0.5">Full rescue rule</div>
-                        </div>
-                        <div className="p-3 rounded-xl mono-subcard">
-                          <div className="font-semibold text-[var(--text)]">
-                            {capabilities?.monitorActive ? "Watchdog Live" : loadingPools ? "Scanning..." : "Live Sync"}
-                          </div>
-                          <div className="text-[var(--muted)] mt-0.5">{pools.length} Vaults Tracked</div>
-                        </div>
                       </div>
                     </div>
                   )}
@@ -2255,15 +2147,11 @@ export default function SentinelYieldConsole() {
 
             {/* Band 3: Top Vaults at a Glance */}
             <section className="mono-card rounded-2xl p-6 space-y-4 anim-rise anim-d3">
-              <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[20px] font-semibold text-[var(--text)] tracking-tight">
-                    Live Savings Vaults at a Glance
+                  <h2 className="text-[18px] font-semibold text-[var(--text)] tracking-tight">
+                    Top Live Pools
                   </h2>
-                  <p className="text-[14px] text-[var(--muted)] mt-0.5">
-                    Safe vaults are verified and open. Blocked vaults are too full or unstable and
-                    skipped automatically.
-                  </p>
                 </div>
                 <span className="text-[12px] text-[var(--faint)] tabular-nums">
                   {lastUpdatedMs
@@ -2282,17 +2170,6 @@ export default function SentinelYieldConsole() {
                 busyAction={busyAction}
               />
             </section>
-
-            {/* Band 4: Apple Minimalist Interactive "Why Automated Protection Matters" */}
-            <AppleProductTour
-              rescueDropPct={policy?.maxTvlDropPct ?? null}
-              windowMinutes={policy ? Math.round(policy.windowMs / 60000) : null}
-              fastVelocityDropPct={policy?.fastVelocityDropPct ?? null}
-              fastVelocityWindowMin={policy ? Math.round(policy.fastVelocityWindowMs / 60000) : null}
-              maxUtilPct={policy ? Math.round(policy.maxUtilizationBps / 100) : null}
-              oracleDeviationPct={policy?.maxOracleDeviationPct ?? null}
-              onOpenProofs={() => setActiveTab("safety")}
-            />
           </div>
         )}
 

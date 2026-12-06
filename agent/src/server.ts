@@ -7,7 +7,7 @@ import { AutopilotService } from "./autopilotService.js";
 import { BloxchainPoolExecutor } from "./bloxchainExecutor.js";
 import { resolveAgentEnsOnSepolia } from "./ensService.js";
 import { HederaAgentService } from "./hederaService.js";
-import { getAgentSepoliaAddress } from "./poolDiscovery.js";
+import { getAgentSepoliaAddress, getTreasuryAddress } from "./poolDiscovery.js";
 import { PoolMonitorService } from "./poolMonitor.js";
 import { RealPoolStaker } from "./realStaker.js";
 import { HederaX402Engine } from "./x402Hedera.js";
@@ -44,6 +44,7 @@ app.get("/api/health", (_req, res) => {
     service: "SentinelYield Autonomous Pool Discovery & Protection Agent",
     hederaAccountId: process.env.HEDERA_ACCOUNT_ID?.trim() || null,
     sepoliaAddress: getAgentSepoliaAddress(),
+    treasuryAddress: getTreasuryAddress(),
     activeCallerAddress: snapshotState.discovery.callerAddress,
     governedAccount: bloxchain.getGovernedAccount(),
     autopilotVaultAddress: autopilot.getVaultAddress(),
@@ -68,6 +69,50 @@ app.get("/api/ens/resolve", async (req, res) => {
   }
   const result = await resolveAgentEnsOnSepolia(name, SEPOLIA_RPC_URL);
   res.json(result);
+});
+
+app.get("/api/treasury/status", async (_req, res) => {
+  try {
+    const state = monitor.getSnapshotState();
+    const musdcPool =
+      state.discovery.pools.find((p) => p.protocol === "GuardedYieldPool" && p.tokenAddress) ||
+      (await monitor.scanNow("Lookup mUSDC reserve for treasury status", null)).discovery.pools.find(
+        (p) => p.protocol === "GuardedYieldPool" && p.tokenAddress
+      );
+    if (!musdcPool?.tokenAddress) {
+      res.status(404).json({ error: "mUSDC pool token not discovered yet." });
+      return;
+    }
+    const status = await autopilot.getTreasuryFaucetStatus(
+      musdcPool.tokenAddress as Address,
+      musdcPool.decimals ?? 6
+    );
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to inspect treasury status",
+    });
+  }
+});
+
+app.post("/api/treasury/prepare-approve", async (_req, res) => {
+  try {
+    const state = monitor.getSnapshotState();
+    const musdcPool =
+      state.discovery.pools.find((p) => p.protocol === "GuardedYieldPool" && p.tokenAddress) ||
+      (await monitor.scanNow("Lookup mUSDC reserve for treasury approve", null)).discovery.pools.find(
+        (p) => p.protocol === "GuardedYieldPool" && p.tokenAddress
+      );
+    if (!musdcPool?.tokenAddress) {
+      res.status(404).json({ error: "mUSDC token not found." });
+      return;
+    }
+    res.json(autopilot.prepareTreasuryApproveTx(musdcPool.tokenAddress as Address));
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to prepare treasury approve tx",
+    });
+  }
 });
 
 /**
@@ -546,6 +591,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
       demoStakeEtherscanUrl,
       drainTxHash: drain.txHash,
       drainEtherscanUrl: drain.etherscanUrl,
+      drainSink: drain.drainSink,
       liquidityBefore: drain.liquidityBefore,
       liquidityAfter: drain.liquidityAfter,
       drainedAmount: drain.drainedAmount,

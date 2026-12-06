@@ -6,6 +6,7 @@ import {
   formatEther,
   formatUnits,
   http,
+  isAddress,
   parseAbi,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -131,6 +132,12 @@ export function getAgentSepoliaAddress(): Address | null {
   } catch {
     return null;
   }
+}
+
+export function getTreasuryAddress(): Address | null {
+  const raw = (process.env.TREASURY_ADDRESS || "").trim();
+  if (raw && isAddress(raw)) return raw as Address;
+  return getAgentSepoliaAddress();
 }
 
 async function discoverAaveV3Sepolia(
