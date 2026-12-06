@@ -3,6 +3,7 @@
 **Autonomous DeFi Yield Optimizer, Exploit-Protection Firewall & Self-Sustaining AI Agent**  
 Built for **Hedera (Most Profitable Agent & Smartest DeFi Agent)**, **ENSv2 (`sentinelyield.eth`)**, and **ParticleCS Bloxchain Protocol**.
 
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Public%20Repo-18181b?style=flat-square)](https://github.com/kanakagarwal0901/Async-Hackathon)
 [![Live Web App](https://img.shields.io/badge/Live%20Dashboard-Vercel-000000?style=flat-square)](https://sentinelyield-web.vercel.app)
 [![Live Agent API](https://img.shields.io/badge/Live%20Agent-Render%20:4020-111113?style=flat-square)](https://sentinelyield-agent.onrender.com/api/health)
 [![A2A Agent Card](https://img.shields.io/badge/A2A-agent.json-15803d?style=flat-square)](https://sentinelyield-agent.onrender.com/.well-known/agent.json)
@@ -16,14 +17,14 @@ SentinelYield watches DeFi lending and yield pools around the clock, splits your
 ## Table of Contents
 
 1. [The Problem We Solve](#1-the-problem-we-solve)
-2. [How SentinelYield Works](#2-how-sentinelyield-works)
-3. [Dashboard, Security & Live Demo Highlights](#3-dashboard-security--live-demo-highlights)
+2. [Architecture & How SentinelYield Works](#2-architecture--how-sentinelyield-works)
+3. [Economic Model (Self-Sustaining Agent P&L)](#3-economic-model-self-sustaining-agent-pl)
 4. [Partner Integrations, Feedback & Engineering Comments](#4-partner-integrations-feedback--engineering-comments)
    - [4.1 Hedera — Most Profitable Agent & Smartest DeFi Agent](#41-hedera--most-profitable-agent--smartest-defi-agent)
    - [4.2 ENSv2 (`sentinelyield.eth`)](#42-ensv2-sentinelyieldeth)
    - [4.3 ParticleCS Bloxchain Protocol](#43-particlecs-bloxchain-protocol)
-5. [Live Links, Verified Contracts & Project Files](#5-live-links-verified-contracts--project-files)
-6. [Local Setup & Quick Verification](#6-local-setup--quick-verification)
+5. [Public Repo, Live Links & Project Files](#5-public-repo-live-links--project-files)
+6. [Setup & Quick Verification](#6-setup--quick-verification)
 
 ---
 
@@ -44,7 +45,7 @@ SentinelYield solves all four together in a working, non-custodial system you ca
 
 ---
 
-## 2. How SentinelYield Works
+## 2. Architecture & How SentinelYield Works
 
 ```text
 +------------------------------------------------------------------------------------+
@@ -101,11 +102,19 @@ All emergency exits from [`SentinelAutopilotVaultV2.sol`](contracts/contracts/Se
 
 ---
 
-## 3. Dashboard, Security & Live Demo Highlights
+## 3. Economic Model (Self-Sustaining Agent P&L)
 
-- **Beginner-Friendly, Clean Interface:** Built with an Apple-style frosted-glass light and dark theme ([`AppleNav.tsx`](web/src/components/AppleNav.tsx), [`AppleProductTour.tsx`](web/src/components/AppleProductTour.tsx), [`TvlVelocityChart.tsx`](web/src/components/TvlVelocityChart.tsx)) in plain English, plus 1-click MetaMask connect/disconnect.
-- **Interactive 3-Step Live Exploit Demo ([`DemoLabPanel.tsx`](web/src/components/DemoLabPanel.tsx)):** Anyone can deposit into **Pool A & Pool B**, trigger a real on-chain drain simulation on Sepolia, watch the `25s` agent rescue **100%** of user funds back to MetaMask, log proof to Hedera HCS, and automatically restore drained pool liquidity from the on-chain Treasury (`0xFAa404D8...`) for the next demo run.
-- **Open Agent Interoperability:** Any external AI agent can discover capabilities via `/.well-known/agent.json` (`/api/a2a`) and call JSON-RPC 2.0 tools on `POST /api/mcp` (`get_pool_health`, `get_ens_identity`, `get_hedera_pnl`, `get_bonzo_position`).
+SentinelYield runs its own **Hedera Testnet treasury (`0.0.11073932`)** as a verifiable, cash-flow-positive autonomous service rather than subsidizing backend costs off-chain:
+
+| Ledger Line Item | Mechanism & On-Chain Settlement | Per-Cycle Flow |
+| :--- | :--- | :---: |
+| **x402 Protection Fee (Revenue)** | External counterparty [`0.0.11750162`](https://hashscan.io/testnet/account/0.0.11750162) settles HTTP `402` checks via `@x402/core` + `@x402/hedera` on `POST /api/x402/protect` | **`+0.2500 HBAR`** |
+| **Oracle & Telemetry Compute (Cost)** | Agent signs a real outbound `TransferTransaction` (`-> 0.0.98`) in [`hederaService.ts`](agent/src/hederaService.ts) per assessment | **`-0.0100 HBAR`** |
+| **Immutable HCS Audit Commit (Cost)** | Publishes `X402_LIVE_POOL_ASSESSMENT`, `HEDERA_PNL_LEDGER`, and swap telemetry to HCS Topic [`0.0.11750161`](https://hashscan.io/testnet/topic/0.0.11750161) | **`~-0.0001 HBAR`** |
+| **Net Operating Profit per Cycle** | Tracked live via `GET /api/hedera/pnl`, Mirror Node balance checks, and [`HederaLedgerPanel.tsx`](web/src/components/HederaLedgerPanel.tsx) | **`+0.2399 HBAR (~96% margin)`** |
+
+- **Cross-Chain Yield Upside:** Alongside x402 fee revenue, the agent actively allocates idle HBAR into `SAUCE` on **SaucerSwap V1 (`0.0.19264`)** when Sepolia pools are healthy (`SAFE`) and unwinds back to `HBAR` under stress.
+- **UI & Live Exploit Demo:** Explore real-time charts, 1-click MetaMask non-custodial deposits, the 3-step Pool A/B Live Exploit Demo ([`DemoLabPanel.tsx`](web/src/components/DemoLabPanel.tsx)), A2A (`/.well-known/agent.json`), and MCP tools (`/api/mcp`) directly in the web app.
 
 ---
 
@@ -217,9 +226,10 @@ Without **Hedera**, SentinelYield would only be a passive Ethereum Sepolia watch
 
 ---
 
-## 5. Live Links, Verified Contracts & Project Files
+## 5. Public Repo, Live Links & Project Files
 
-### Live Deployments & Agent Endpoints
+### Public Repository & Live Deployments
+- **Public GitHub Repository:** [`https://github.com/kanakagarwal0901/Async-Hackathon`](https://github.com/kanakagarwal0901/Async-Hackathon)
 - **Web Dashboard (Vercel):** [`https://sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app)
 - **Agent Backend (Render):** [`https://sentinelyield-agent.onrender.com`](https://sentinelyield-agent.onrender.com)
 - **A2A Agent Card (`GET`):** [`https://sentinelyield-agent.onrender.com/.well-known/agent.json`](https://sentinelyield-agent.onrender.com/.well-known/agent.json) *(also `/api/a2a`)*
@@ -259,7 +269,7 @@ Without **Hedera**, SentinelYield would only be a passive Ethereum Sepolia watch
 
 ---
 
-## 6. Local Setup & Quick Verification
+## 6. Setup & Quick Verification
 
 Copy and fill out the `.env` templates from [`contracts/.env.example`](contracts/.env.example), [`agent/.env.example`](agent/.env.example), and [`web/.env.local.example`](web/.env.local.example), then run:
 
