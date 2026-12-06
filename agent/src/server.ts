@@ -5,6 +5,7 @@ import { Address, isAddress } from "viem";
 import { PoolAnomalyDetector } from "./anomalyDetector.js";
 import { AutopilotService } from "./autopilotService.js";
 import { BloxchainPoolExecutor } from "./bloxchainExecutor.js";
+import { BonzoHederaService } from "./bonzoService.js";
 import { resolveAgentEnsOnSepolia } from "./ensService.js";
 import { HederaAgentService } from "./hederaService.js";
 import { getAgentSepoliaAddress, getTreasuryAddress } from "./poolDiscovery.js";
@@ -29,6 +30,7 @@ const x402Engine = new HederaX402Engine();
 const bloxchain = new BloxchainPoolExecutor();
 const staker = new RealPoolStaker();
 const autopilot = new AutopilotService();
+const bonzo = new BonzoHederaService();
 const monitor = new PoolMonitorService(detector, staker, hedera, autopilot);
 
 function parseCallerAddress(raw: unknown): Address | null {
@@ -53,6 +55,7 @@ app.get("/api/health", (_req, res) => {
       hederaX402Ready: x402Engine.isConfigured(),
       realStakerReady: staker.isConfigured(),
       autopilotReady: autopilot.isConfigured(),
+      bonzoDefiReady: bonzo.isConfigured(),
       monitorActive: snapshotState.monitor.active,
       x402PriceHbar: Number(X402_PRICE_TINYBAR) / 100_000_000,
       x402PriceTinybar: X402_PRICE_TINYBAR,
@@ -1110,19 +1113,29 @@ app.post("/api/x402/protect", async (req, res) => {
     description: `x402 live risk assessment settled (${settledHbar} HBAR on Hedera)`,
     txId,
   });
-  const cost = hedera.recordEconomicEvent({
-    kind: "COST_X402_ORACLE",
-    amountHbar: 0.02,
-    description: "Multi-protocol on-chain discovery & anomaly scan compute cost",
-  });
+  const cost = await hedera.payOnChainComputeCost(
+    0.01,
+    "On-chain Hedera oracle & telemetry compute input spend"
+  );
 
   const scanState = await monitor.scanNow("x402-paid multi-protocol live assessment");
+  const pnlSnapshot = await hedera.getProfitabilitySummary();
   const audit = await hedera.logAuditEvent("X402_LIVE_POOL_ASSESSMENT", {
     settlementMode,
     txId,
+    costTxId: cost.txId,
     discoveredPools: scanState.discovery.pools.length,
     bestPoolId: scanState.bestPool.snapshot?.poolId,
     stakedCount: scanState.stakedPools.length,
+  });
+  const pnlAudit = await hedera.logAuditEvent("HEDERA_PNL_LEDGER", {
+    hederaAccountId: pnlSnapshot.hederaAccountId,
+    totalRevenueHbar: pnlSnapshot.totalRevenueHbar,
+    totalCostHbar: pnlSnapshot.totalCostHbar,
+    netProfitHbar: pnlSnapshot.netProfitHbar,
+    isProfitable: pnlSnapshot.isProfitable,
+    revenueTxId: txId,
+    costTxId: cost.txId,
   });
 
   res.json({
@@ -1132,7 +1145,9 @@ app.post("/api/x402/protect", async (req, res) => {
     hashscanUrl: txId ? `https://hashscan.io/testnet/transaction/${txId}` : undefined,
     revenueEntry: rev,
     costEntry: cost,
+    pnlSnapshot,
     audit,
+    pnlAudit,
     bestPool: scanState.bestPool,
     stakedPools: scanState.stakedPools,
     evaluations: scanState.evaluations,
@@ -1177,6 +1192,177 @@ app.post("/api/x402/auto-pay", async (req, res) => {
 app.get("/api/hedera/pnl", async (_req, res) => {
   const summary = await hedera.getProfitabilitySummary();
   res.json(summary);
+});
+
+app.get("/api/hedera/defi-status", async (_req, res) => {
+  const position = await bonzo.getLivePosition();
+  const state = monitor.getSnapshotState();
+  res.json({
+    ...position,
+    healthyPools: state.evaluations.filter((e) => e.severity === "SAFE").length,
+    totalPools: state.discovery.pools.length,
+  });
+});
+
+app.post("/api/hedera/defi-action", async (req, res) => {
+  try {
+    const requestedAction = req.body?.action;
+    const requestedHbar = Number(req.body?.amountHbar);
+    const amountHbar = Number.isFinite(requestedHbar) && requestedHbar >= 0.1 ? requestedHbar : 0.5;
+
+    const scanState = await monitor.scanNow("Hedera Smartest DeFi pre-action evaluation");
+    const criticalPools = scanState.evaluations.filter((e) => e.severity === "CRITICAL");
+    const safePools = scanState.evaluations.filter((e) => e.severity === "SAFE");
+
+    // Agent autonomous DeFi decision based on live telemetry unless caller specifies explicit side
+    const action: "DEPOSIT" | "WITHDRAW" =
+      requestedAction === "WITHDRAW"
+        ? "WITHDRAW"
+        : requestedAction === "DEPOSIT"
+          ? "DEPOSIT"
+          : criticalPools.length > safePools.length
+            ? "WITHDRAW"
+            : "DEPOSIT";
+
+    const decisionReason =
+      action === "DEPOSIT"
+        ? `Telemetry confirms ${safePools.length}/${scanState.discovery.pools.length} Sepolia pools SAFE; swapping ${amountHbar} HBAR -> SAUCE on SaucerSwap Testnet (0.0.19264) for cross-chain Hedera DEX allocation.`
+        : `Telemetry detected ${criticalPools.length} CRITICAL anomaly; unwinding SAUCE -> HBAR on SaucerSwap Testnet (0.0.19264) back into liquid HBAR reserve.`;
+
+    const result = await bonzo.executeAction({
+      action,
+      amountHbar,
+      decisionReason,
+    });
+
+    const audit = result.executed
+      ? await hedera.logAuditEvent("HEDERA_BONZO_DEFI_ACTION", {
+          protocol: result.protocol,
+          action: result.action,
+          amountHbar: result.amountHbar,
+          txHash: result.txHash,
+          aWhbarBalance: result.aWhbarBalance,
+          decisionReason: result.decisionReason,
+        })
+      : null;
+
+    res.status(result.executed ? 200 : 400).json({ ...result, audit });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Hedera DeFi action failed" });
+  }
+});
+
+async function buildAgentCard(baseUrl: string) {
+  const ensName = (process.env.AGENT_ENS_NAME || "sentinelyield.eth").trim();
+  const ens = await resolveAgentEnsOnSepolia(ensName, SEPOLIA_RPC_URL).catch(() => null);
+  const state = monitor.getSnapshotState();
+  const evalMap = new Map(state.evaluations.map((e) => [e.poolId, e]));
+  return {
+    name: "SentinelYield Autonomous Liquidity Guardian",
+    ensName,
+    description:
+      ens?.records.description ||
+      "Autonomous DeFi risk & yield guardian governed by ENSv2 policy, Bloxchain firewall, Bonzo Hedera liquidity, and Hedera x402.",
+    url: baseUrl,
+    a2aEndpoint: `${baseUrl}/api/a2a`,
+    mcpEndpoint: `${baseUrl}/api/mcp`,
+    x402Endpoint: `${baseUrl}/api/x402/protect`,
+    identity: ens,
+    policy: detector.getPolicy(),
+    monitoredPools: state.discovery.pools.map((p) => ({
+      poolId: p.poolId,
+      poolName: p.poolName,
+      chain: p.chain,
+      severity: evalMap.get(p.poolId)?.severity ?? "SAFE",
+      totalAssets: p.totalAssets,
+      apyBps: p.apyBps,
+    })),
+    paymentPreferences: {
+      asset: "HBAR",
+      network: "hedera:testnet",
+      payTo: process.env.HEDERA_ACCOUNT_ID?.trim() || null,
+      priceHbar: Number(X402_PRICE_TINYBAR) / 100_000_000,
+    },
+    skills: [
+      { id: "get_pool_health", description: "Inspect live TVL, utilization, APY, and 5-tier anomaly status" },
+      { id: "get_ens_identity", description: "Resolve live ENSv2 text records from Sepolia" },
+      { id: "get_hedera_pnl", description: "Return x402 revenue, input spend, and HCS audit ledger" },
+      { id: "execute_bonzo_action", description: "Execute WHBAR deposit/withdraw on Bonzo Finance Hedera Testnet" },
+    ],
+  };
+}
+
+app.get("/.well-known/agent.json", async (req, res) => {
+  const baseUrl = `${req.protocol}://${req.get("host")}`;
+  res.json(await buildAgentCard(baseUrl));
+});
+
+app.get("/api/a2a", async (req, res) => {
+  const baseUrl = `${req.protocol}://${req.get("host")}`;
+  res.json(await buildAgentCard(baseUrl));
+});
+
+app.post("/api/mcp", async (req, res) => {
+  const { id = 1, method, params } = (req.body ?? {}) as {
+    id?: string | number;
+    method?: string;
+    params?: { name?: string; arguments?: Record<string, unknown> };
+  };
+
+  if (method === "initialize") {
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2024-11-05",
+        serverInfo: { name: "sentinelyield-mcp", version: "1.0.0" },
+        capabilities: { tools: {} },
+      },
+    });
+    return;
+  }
+
+  if (method === "tools/list") {
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        tools: [
+          { name: "get_pool_health", description: "Live liquidity pool TVL and 5-tier anomaly status", inputSchema: { type: "object", properties: {} } },
+          { name: "get_ens_identity", description: "Live ENSv2 identity and policy text records", inputSchema: { type: "object", properties: { name: { type: "string" } } } },
+          { name: "get_hedera_pnl", description: "Live Hedera x402 P&L summary and HashScan ledger", inputSchema: { type: "object", properties: {} } },
+          { name: "get_bonzo_position", description: "Live Bonzo Finance WHBAR/aWHBAR position on Hedera Testnet", inputSchema: { type: "object", properties: {} } },
+        ],
+      },
+    });
+    return;
+  }
+
+  if (method === "tools/call") {
+    const toolName = params?.name;
+    let payload: unknown;
+    if (toolName === "get_pool_health") {
+      payload = monitor.getSnapshotState();
+    } else if (toolName === "get_ens_identity") {
+      const targetName = String(params?.arguments?.name || process.env.AGENT_ENS_NAME || "sentinelyield.eth");
+      payload = await resolveAgentEnsOnSepolia(targetName, SEPOLIA_RPC_URL);
+    } else if (toolName === "get_hedera_pnl") {
+      payload = await hedera.getProfitabilitySummary();
+    } else if (toolName === "get_bonzo_position") {
+      payload = await bonzo.getLivePosition();
+    } else {
+      res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } });
+      return;
+    }
+    res.json({
+      jsonrpc: "2.0",
+      id,
+      result: { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] },
+    });
+    return;
+  }
+
+  res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported MCP method: ${method}` } });
 });
 
 async function syncPolicyFromEns() {

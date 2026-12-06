@@ -5,6 +5,7 @@ import {
   PrivateKey,
   TopicCreateTransaction,
   TopicMessageSubmitTransaction,
+  TransferTransaction,
 } from "@hiero-ledger/sdk";
 
 export interface LedgerEntry {
@@ -181,6 +182,56 @@ export class HederaAgentService {
 
     this.entries.unshift(entry);
     return entry;
+  }
+
+  /**
+   * Executes a real outbound on-chain HBAR transfer from the agent's own Hedera account
+   * to pay for oracle/telemetry compute inputs, making both earn and spend HashScan-verifiable.
+   */
+  public async payOnChainComputeCost(
+    amountHbar: number,
+    description: string,
+    recipientAccountId = (process.env.HEDERA_ORACLE_ACCOUNT_ID || "0.0.98").trim()
+  ): Promise<LedgerEntry> {
+    const client = this.getClient();
+    const cost = Math.abs(amountHbar);
+    if (!client) {
+      return this.recordEconomicEvent({
+        kind: "COST_X402_ORACLE",
+        amountHbar: cost,
+        description,
+      });
+    }
+
+    try {
+      const tinybars = Math.max(100_000, Math.round(cost * 100_000_000));
+      const tx = await new TransferTransaction()
+        .addHbarTransfer(AccountId.fromString(this.accountIdStr), Hbar.fromTinybars(-tinybars))
+        .addHbarTransfer(AccountId.fromString(recipientAccountId), Hbar.fromTinybars(tinybars))
+        .setTransactionMemo("SentinelYield telemetry/oracle compute cost")
+        .execute(client);
+
+      const receipt = await tx.getReceipt(client);
+      if (receipt.status.toString() !== "SUCCESS") {
+        throw new Error(`Compute spend status: ${receipt.status.toString()}`);
+      }
+
+      const txId = tx.transactionId.toString();
+      return this.recordEconomicEvent({
+        kind: "COST_X402_ORACLE",
+        amountHbar: cost,
+        description: `${description} -> ${recipientAccountId}`,
+        txId,
+      });
+    } catch (err) {
+      return this.recordEconomicEvent({
+        kind: "COST_X402_ORACLE",
+        amountHbar: cost,
+        description: `${description} (${err instanceof Error ? err.message : "fallback"})`,
+      });
+    } finally {
+      client.close();
+    }
   }
 
   public async fetchHistoricalTopicAudits(): Promise<LedgerEntry[]> {

@@ -22,6 +22,11 @@ async function queryResolver(
     bloxchainAccount,
     hederaAccount,
     description,
+    a2aEndpoint,
+    mcpEndpoint,
+    registry,
+    paymentAssets,
+    operatedAccounts,
   ] = await Promise.all([
     client.getEnsAddress({ name: normalized, universalResolverAddress }).catch(() => null),
     client.getEnsText({ name: normalized, key: "agent.type", universalResolverAddress }).catch(() => null),
@@ -41,6 +46,15 @@ async function queryResolver(
       .getEnsText({ name: normalized, key: "agent.hedera_account", universalResolverAddress })
       .catch(() => null),
     client.getEnsText({ name: normalized, key: "description", universalResolverAddress }).catch(() => null),
+    client.getEnsText({ name: normalized, key: "agent.a2a", universalResolverAddress }).catch(() => null),
+    client.getEnsText({ name: normalized, key: "agent.mcp", universalResolverAddress }).catch(() => null),
+    client.getEnsText({ name: normalized, key: "agent.registry", universalResolverAddress }).catch(() => null),
+    client
+      .getEnsText({ name: normalized, key: "agent.payment_assets", universalResolverAddress })
+      .catch(() => null),
+    client
+      .getEnsText({ name: normalized, key: "agent.operated_accounts", universalResolverAddress })
+      .catch(() => null),
   ]);
 
   return {
@@ -53,6 +67,11 @@ async function queryResolver(
       bloxchainAccount: bloxchainAccount ?? null,
       hederaAccount: hederaAccount ?? null,
       description: description ?? null,
+      a2aEndpoint: a2aEndpoint ?? null,
+      mcpEndpoint: mcpEndpoint ?? null,
+      registry: registry ?? null,
+      paymentAssets: paymentAssets ?? null,
+      operatedAccounts: operatedAccounts ?? null,
     },
   };
 }

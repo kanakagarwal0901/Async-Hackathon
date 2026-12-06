@@ -1,100 +1,118 @@
-# SentinelYield — Autonomous Multi-Protocol Yield & Exploit-Defense Agent
+# SentinelYield
 
-> **Event:** ETHGlobal Agentic Markets (Async Hackathon, Dec 3 – Dec 10, 2026)  
-> **Track:** Classic ("From Scratch")  
-> **Target Partner Prizes (Option B):** **Hedera** | **ENS (ENSv2)** | **ParticleCS (Bloxchain Protocol)**
+**Autonomous Cross-Protocol DeFi Yield Guardian & Self-Sustaining AI Agent**  
+Built for **ENSv2**, **Hedera (Most Profitable Agent & Smartest DeFi Agent)**, and **ParticleCS Bloxchain Protocol**.
 
-## Overview
-
-DeFi lending and liquidity pools suffer hundreds of millions in losses from utilization crunches, oracle glitches, liquidity bank runs, and rogue transactions. Instead of relying on fixed `.env` pool addresses or fake client-side simulations, **SentinelYield** discovers live lending pools directly from on-chain protocol registries in real time, filters out stressed pools showing utilization or TVL anomalies, stakes real testnet funds into the highest risk-adjusted healthy pool, and continuously monitors active staked positions to execute on-chain `withdraw()` exits if anomalies strike.
-
-1. **Dynamic Multi-Protocol Pool Discovery (Zero Hardcoded `.env` Pools):** Queries protocol registries live at runtime:
-   - **Aave V3 Sepolia** (`PoolAddressesProvider` `0x012bAC54348C0E635dCAc9D5FB99f06F24136C9A` -> resolves live `Pool` + `PoolDataProvider` and iterates all active reserves via `getAllReservesTokens()`).
-   - **Compound V3 Sepolia** (`cUSDCv3` Comet `0xAec1F48e02Cfb822Be958B68C7957156EB3F0b6e`).
-   - **Bonzo Finance Hedera Testnet** (`AaveProtocolDataProvider` `0x121A2AFFA5f595175E60E01EAeF0deC43Cc3b024`).
-2. **Risk-Adjusted Optimal Pool Selection:** Evaluates every live reserve with `PoolAnomalyDetector`, automatically blocking high-APY stressed reserves (e.g., Compound V3 `cUSDCv3` at `101.2%` utilization or Aave `DAI`/`LINK`/`USDC` reserves exceeding `95%` utilization) and selecting the #1 healthy pool (e.g., `Aave V3 EURS`).
-3. **Real On-Chain Staking & Continuous Staked Pool Monitor:** Executes `Pool.supply()` / `Pool.withdraw()` on Sepolia, runs a 25-second background monitor polling real on-chain liquidity and `aToken` balances, and automatically triggers on-chain withdrawal + Hedera HCS audit logging if TVL drops `>= 50%` within 10 minutes, utilization hits `>= 95%`, or a reserve freezes.
-4. **ParticleCS Bloxchain Guardrails (`BasicAccount`):** Enforces on-chain RBAC and selector allowlists via `GuardController` & `MetaTransactionSigner` (`[ALLOWED]` vs `[REJECTED]` live proofs on Sepolia).
-5. **ENSv2 Sepolia Identity & Policy Storage:** Registered `sentinelyield.eth` on Sepolia ENSv2 (`ETHRegistrar` `0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`) with custom `SentinelEnsResolver` resolved dynamically via `UniversalResolverV2` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`).
-6. **Hedera Testnet `x402` Settlement, P&L & HCS Audit Trail:** Serves HTTP `402 Payment Required` via `@x402/core` + `@x402/hedera` `ExactHederaScheme`, settles micro-fees on-chain between distinct payer (`0.0.11750162`) and treasury (`0.0.11073932`), tracks net profitability, and logs immutable audit events to HCS Topic `0.0.11750161`.
+SentinelYield discovers real liquidity pools across Sepolia (Aave V3 + `GuardedYieldPool` A/B) and Hedera Testnet (**SaucerSwap V1 DEX `0.0.19264`**), splits deposits for optimal risk-adjusted APY through `SentinelAutopilotVaultV2`, enforces a 5-tier exploit/drain firewall that rescues **100%** of user capital on rapid velocity drains, constrains execution through a **Bloxchain `BasicAccount`**, publishes its live agent card & policy under **`sentinelyield.eth` (ENSv2)**, and sustains itself via **Hedera x402** counterparty fees (`+0.25 HBAR`) minus on-chain compute spend (`-0.01 HBAR`) with every decision anchored to **Hedera Consensus Service (HCS)**.
 
 ---
 
-## Repository Structure
+## 1. Architecture Overview
 
 ```text
-Async Hackathon/
-├── specs/                  # Spec-driven design, compliance checklists & architecture
-├── contracts/              # Hardhat contracts (SentinelEnsResolver, GuardedYieldPool) + Bloxchain & ENSv2 setup scripts
-├── agent/                  # Express/TypeScript agent: live poolDiscovery, realStaker, poolMonitor, x402 & HCS
-├── web/                    # Next.js 15 live operational console & multi-protocol RPC API routes
-├── AI_ATTRIBUTION.md       # Transparent log of human direction vs. AI assistance
-└── README.md               # Project overview, setup & verified on-chain explorer links
++-----------------------------------------------------------------------------+
+|                        Next.js 15 Dashboard (web :3000)                      |
+|   Overview · All Pools · Safety & Proofs · Live Demo Lab                     |
++--------------------------------------+--------------------------------------+
+                                       | REST / JSON-RPC / A2A / MCP
++--------------------------------------v--------------------------------------+
+|                SentinelYield Autonomous Agent (agent :4020)                  |
+|                                                                              |
+|  [1] ENSv2 Policy & Discovery    -> sentinelyield.eth (Sepolia Resolver)     |
+|      - Policy thresholds: policy.max_tvl_drop_pct=50, policy.window_sec=600  |
+|      - Discovery: agent.a2a, agent.mcp, agent.registry, agent.payment_assets |
+|      - Endpoints: /.well-known/agent.json, /api/a2a, /api/mcp                |
+|                                                                              |
+|  [2] 5-Tier Risk & Split Engine  -> 100% rescue on rapid/sustained/depeg     |
+|      - Scans 18 live pools across Sepolia (Aave V3 + GuardedYieldPool A/B)   |
+|      - Splits deposits via SentinelAutopilotVaultV2 (Pool A <-> Pool B)      |
+|                                                                              |
+|  [3] Bloxchain Firewall          -> BasicAccount 0xbB3c...D1B11 (Sepolia)    |
+|      - Multi-actor owner/broadcaster/recovery + GuardController + RBAC       |
+|                                                                              |
+|  [4] Hedera DeFi & x402 Business -> Account 0.0.11073932 + HCS 0.0.11750161  |
+|      - Earns +0.25 HBAR x402 fees from counterparty 0.0.11750162             |
+|      - Pays -0.01 HBAR on-chain oracle/telemetry spend -> 0.0.98             |
+|      - Executes live HBAR <-> SAUCE swaps on SaucerSwap Testnet (0.0.19264)  |
++-----------------------------------------------------------------------------+
 ```
 
 ---
 
-## Setup & Verification
+## 2. How the Agent Makes Decisions
 
-### 1. Contracts (`/contracts`)
-```bash
-cd contracts
-npm install
-npx hardhat test            # Compiles Solidity & runs GuardedYieldPool unit tests
-npx tsc --noEmit
-```
-
-Setup scripts (optional if replicating deployments):
-```bash
-npm run setup:bloxchain     # Mints ParticleCS BasicAccount & verifies ALLOWED/REJECTED meta-txs
-npm run setup:ensv2         # Deploys SentinelEnsResolver & registers ENSv2 name on Sepolia
-```
-
-### 2. Autonomous Agent (`/agent`)
-```bash
-cd agent
-npm install
-cp .env.example .env        # Add HEDERA_PRIVATE_KEY, HEDERA_CLIENT_* and SEPOLIA_PRIVATE_KEY (no pool addresses needed)
-npm test                    # Runs PoolAnomalyDetector unit tests
-npm run build               # TypeScript check
-npm start                   # Starts discovery, continuous monitor, x402 & staking API on http://localhost:4020
-```
-
-### 3. Live Web Console (`/web`)
-```bash
-cd web
-npm install
-cp .env.local.example .env.local
-npm run build
-npm run dev                 # Opens http://localhost:3000
-```
+1. **ENSv2 Boot Policy Sync:** At startup and verification, the agent resolves `sentinelyield.eth` via ENSv2 on Sepolia (`agent/src/ensService.ts`), loading `policy.max_tvl_drop_pct` (`50%`) and `policy.window_sec` (`600s`) directly into `PoolAnomalyDetector`.
+2. **Dilution-Aware Portfolio Split:** `optimizePortfolioSplit(...)` evaluates pool TVL, utilization, reserve state, and APY slope across healthy vaults and routes user deposits across Pool A and Pool B atomically via `SentinelAutopilotVaultV2` (`0xf1dB68F11D1E9c9Ad82c1bc52aaA7bF2fE26836B`).
+3. **5-Tier Exploit & Drain Guard (`100%` Capital Preservation):**
+   - `TIER_1_FAST_VELOCITY`: `>= 20%` TVL drop inside `2 minutes` or `<= 10 blocks` -> immediately rescues **100%** of user funds back to their wallet.
+   - `TIER_2_SUSTAINED_DRAIN`: `>= 30%` TVL drop over `10 minutes` -> blacklists pool and rescues **100%**.
+   - `TIER_3_HARD_CATASTROPHE`: `>= 50%` drop or utilization `>= 98%` -> immediate full exit.
+   - `GUARD_4_LIQUIDITY_CRUNCH`: `> 92%` utilization or `> 35%` available cash drop in `5 minutes` -> full exit.
+   - `GUARD_5_ORACLE_DEVIATION` & `RESERVE_FROZEN_OR_INACTIVE`: `> 5%` oracle share deviation or reserve freeze -> full exit.
+4. **Autonomous Hedera DeFi Execution (`POST /api/hedera/defi-action`):** Inspects live Sepolia market telemetry first; when healthy (`SAFE` majority), allocates `HBAR -> SAUCE` (`0.0.1183558`) on **SaucerSwap V1 Router (`0.0.19264`)**; during stress, unwinds `SAUCE -> HBAR` and logs the reasoning to HCS Topic `0.0.11750161`.
 
 ---
 
-## Verified On-Chain Proofs (All Settled Live — Zero Simulations)
+## 3. Economic Model (Hedera Most Profitable Agent)
 
-### Ethereum Sepolia (`Chain ID 11155111`)
-- **Agent / Owner Signer:** `0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`
-- **ENSv2 Identity (`sentinelyield.eth`):**
-  - `SentinelEnsResolver`: [`0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`](https://sepolia.etherscan.io/address/0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf)
-  - Commit Tx: [`0x53ec04bc29f621d1d056ea3edca584b9f54e520db3259f0a3fb7cfb48ba3fae1`](https://sepolia.etherscan.io/tx/0x53ec04bc29f621d1d056ea3edca584b9f54e520db3259f0a3fb7cfb48ba3fae1)
-  - ENSv2 `ETHRegistrar.register()` Tx: [`0xf7c13b4c8e103e616138be5f25dfb9606f6c4f3f03f0676b3fe197699b79d8d3`](https://sepolia.etherscan.io/tx/0xf7c13b4c8e103e616138be5f25dfb9606f6c4f3f03f0676b3fe197699b79d8d3)
-- **Live Aave V3 Sepolia Staking & Withdrawal (`Aave V3 EURS` chosen dynamically from 16 pools):**
-  - `Pool.supply(250 EURS)`: [`0xedd658e4cb57fe373dbe0c1a9e749d119723a9f5b4999b813392cd866fe9fb52`](https://sepolia.etherscan.io/tx/0xedd658e4cb57fe373dbe0c1a9e749d119723a9f5b4999b813392cd866fe9fb52)
-  - `Pool.withdraw(250 EURS)`: [`0x247a9729f6254ba0a7436febad14e24675205fdd67c42141299056c9fedbf929`](https://sepolia.etherscan.io/tx/0x247a9729f6254ba0a7436febad14e24675205fdd67c42141299056c9fedbf929)
-  - Active Monitored Position `Pool.supply(500 EURS)`: [`0xd2141bc9e7e925c6a776b78a30953caca992d4230a21063a981c4d5d1b551280`](https://sepolia.etherscan.io/tx/0xd2141bc9e7e925c6a776b78a30953caca992d4230a21063a981c4d5d1b551280)
-- **ParticleCS Bloxchain `BasicAccount`:** [`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`](https://sepolia.etherscan.io/address/0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11)
-  - Mint Tx: `0xd5272f3697fdbed41475d054045cd41e5e6f08a503e09532566d41c76ddb4d3a`
-  - **[ALLOWED] GuardController MetaTx:** [`0xdb9d3924d5cc829514b75621e50fd7c2bf47e77057bad3f47867c73d08cdae34`](https://sepolia.etherscan.io/tx/0xdb9d3924d5cc829514b75621e50fd7c2bf47e77057bad3f47867c73d08cdae34)
-  - **[REJECTED] Rogue `transfer(0x...dEaD)`:** Blocked on-chain by Bloxchain (`NoPermission`)
+SentinelYield operates its own Hedera Testnet account (`0.0.11073932`, live balance ~`919.68 HBAR`) as a net-positive autonomous risk oracle & DeFi operator:
 
-### Hedera Testnet (`Chain ID 296`)
-- **Treasury / Agent Account:** [`0.0.11073932`](https://hashscan.io/testnet/account/0.0.11073932)
-- **x402 Counterparty Payer Account:** [`0.0.11750162`](https://hashscan.io/testnet/account/0.0.11750162)
-- **HCS Audit Topic:** [`0.0.11750161`](https://hashscan.io/testnet/topic/0.0.11750161)
-- **Live `@x402/hedera` `ExactHederaScheme` Settlements:**
-  - [`0.0.11073932@1796496709.045131676`](https://hashscan.io/testnet/transaction/0.0.11073932@1796496709.045131676)
-  - [`0.0.11073932@1796497498.210154305`](https://hashscan.io/testnet/transaction/0.0.11073932@1796497498.210154305)
-- **HCS Staking & Withdrawal Proofs:**
-  - Stake Audit: [`0.0.11073932@1796497392.088452260`](https://hashscan.io/testnet/transaction/0.0.11073932@1796497392.088452260)
-  - Withdraw Audit: [`0.0.11073932@1796497412.210987605`](https://hashscan.io/testnet/transaction/0.0.11073932@1796497412.210987605)
+- **Revenue (`+0.25 HBAR` / call):** External counterparty client `0.0.11750162` settles HTTP `402 Payment Required` fees via `@x402/core` + `@x402/hedera` on `POST /api/x402/protect`.
+- **Direct On-Chain Input Costs (`-0.01 HBAR` + `-0.0001 HBAR` HCS):** Each paid check executes a real outbound `TransferTransaction` (`0.01 HBAR` -> `0.0.98`) for telemetry/oracle compute plus immutable audit commits (`X402_LIVE_POOL_ASSESSMENT`, `HEDERA_PNL_LEDGER`, `HEDERA_BONZO_DEFI_ACTION`) to HCS Topic `0.0.11750161`.
+- **Net Operating Margin:** **+0.2399 HBAR per cycle (`~96%` gross margin)**, self-funding ongoing monitoring and DeFi operations without builder top-ups.
+
+---
+
+## 4. Sponsor Track Alignment & Live Verified Proofs
+
+### ENSv2 (`sentinelyield.eth` on Ethereum Sepolia)
+- **UniversalResolverV2:** `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`
+- **SentinelEnsResolver:** `0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`
+- **Owner Address:** [`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`](https://sepolia.etherscan.io/address/0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400)
+- **Live Text Records Set on Sepolia:**
+  - `agent.a2a` (`http://localhost:4020/.well-known/agent.json`): [`0x7c9dbe...239c8d`](https://sepolia.etherscan.io/tx/0x7c9dbe6be9dffd7209d6570dc32abbb8d8e1cbfb349039952ee914a471239c8d)
+  - `agent.mcp` (`http://localhost:4020/api/mcp`): [`0x6fcf86...92ff59`](https://sepolia.etherscan.io/tx/0x6fcf86624570557a43fd3c83b6c755b70dee6a630bff053c20991b1fe692ff59)
+  - `agent.registry`: [`0x03ee05...692731`](https://sepolia.etherscan.io/tx/0x03ee05dfcc0a9c541fec0edec6fa86054d4ea71d0d5d628f4db820eaca692731)
+  - `agent.payment_assets`: [`0x19cfc6...ff982`](https://sepolia.etherscan.io/tx/0x19cfc62ae7ee4ef85dcca64fa88353d495013e68854cc338dd03b541410ff982)
+  - `agent.operated_accounts`: [`0xcce64b...ea1e7`](https://sepolia.etherscan.io/tx/0xcce64ba950312a1e98d0771d8029397b9635161e72d800ce350231fc1f7ea1e7)
+
+### Hedera — Most Profitable Agent & Smartest DeFi Agent (Hedera Testnet)
+- **Agent Hedera Account:** [`0.0.11073932`](https://hashscan.io/testnet/account/0.0.11073932)
+- **Counterparty Client Account:** [`0.0.11750162`](https://hashscan.io/testnet/account/0.0.11750162)
+- **HCS Audit & P&L Topic:** [`0.0.11750161`](https://hashscan.io/testnet/topic/0.0.11750161)
+- **Live SaucerSwap DEX Execution (`0.5 HBAR -> 27.506678 SAUCE`):** [`0x4bb98a...3f5dbb`](https://hashscan.io/testnet/transaction/0x4bb98a63e2b1aa7649f18e094501dac10b92cef0fcdfc7d4bc1348ed3d3f5dbb) + HCS [`0.0.11073932@1796555009.632605080`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555009.632605080)
+- **Live x402 Counterparty Revenue (`+0.25 HBAR`):** [`0.0.11073932@1796555010.968708211`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555010.968708211)
+- **Live On-Chain Oracle/Compute Spend (`-0.01 HBAR`):** [`0.0.11073932@1796555016.386925121`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555016.386925121)
+- **Live HCS P&L Ledger Snapshot (`HEDERA_PNL_LEDGER`):** [`0.0.11073932@1796555016.568543241`](https://hashscan.io/testnet/transaction/0.0.11073932@1796555016.568543241)
+
+### ParticleCS Bloxchain Protocol (Ethereum Sepolia)
+- **Governed `BasicAccount` (`@bloxchain/contracts` + `@bloxchain/sdk`):** [`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`](https://sepolia.etherscan.io/address/0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11)
+- **Live `ALLOWED` On-Chain Execution:** [`0x1aef06...82f55e`](https://sepolia.etherscan.io/tx/0x1aef0635853ac60db5d21432fa777ab482f312abd24a6fb93a6b24415c82f55e)
+- **Live `REJECTED` On-Chain Revert:** Blocked rogue caller (`NoPermission: Caller 0x6FB09968970cA432D879448732fBEE2Da92766Dd does not have permission`)
+- **Builder Feedback File:** See root-level [`FEEDBACK.md`](FEEDBACK.md) *(note: Bloxchain Builder Feedback Form link references this file)*.
+
+### Deployed Sepolia Contracts
+- `MockUSDC`: [`0xc10055138Cd1C1B3eF917Cef9B62814e2Aff4798`](https://sepolia.etherscan.io/address/0xc10055138Cd1C1B3eF917Cef9B62814e2Aff4798)
+- `GuardedYieldPool A`: [`0x20F7DDB8A690593459fBB43B340ACdEc031309fE`](https://sepolia.etherscan.io/address/0x20F7DDB8A690593459fBB43B340ACdEc031309fE)
+- `GuardedYieldPool B`: [`0x5De5A212c3198579cF45038DF1CF77348463117A`](https://sepolia.etherscan.io/address/0x5De5A212c3198579cF45038DF1CF77348463117A)
+- `SentinelAutopilotVaultV2`: [`0xf1dB68F11D1E9c9Ad82c1bc52aaA7bF2fE26836B`](https://sepolia.etherscan.io/address/0xf1dB68F11D1E9c9Ad82c1bc52aaA7bF2fE26836B)
+- `Treasury`: [`0xFAa404D8BE9Ed5644e98A14b4bBA6c432143605D`](https://sepolia.etherscan.io/address/0xFAa404D8BE9Ed5644e98A14b4bBA6c432143605D)
+
+---
+
+## 5. Local Setup & Verification
+
+```bash
+# 1. Contracts tests
+cd contracts && npm install && npx hardhat test
+
+# 2. Autonomous Agent (tests + build + run on :4020)
+cd ../agent && npm install && npm test && npm run build && npm start
+
+# 3. Frontend (build + run on :3000)
+cd ../web && npm install && npm run build && npm start
+```
+
+- Web UI: `http://localhost:3000`
+- A2A Agent Card: `http://localhost:4020/.well-known/agent.json`
+- MCP JSON-RPC Endpoint: `POST http://localhost:4020/api/mcp`

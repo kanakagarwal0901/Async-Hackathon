@@ -19,6 +19,11 @@ export interface ResolvedAgentIdentity {
     bloxchainAccount: string | null;
     hederaAccount: string | null;
     description: string | null;
+    a2aEndpoint: string | null;
+    mcpEndpoint: string | null;
+    registry: string | null;
+    paymentAssets: string | null;
+    operatedAccounts: string | null;
   };
   resolvedLive: boolean;
   error?: string;
@@ -45,6 +50,11 @@ export async function resolveAgentEnsOnSepolia(
     bloxchainAccount: null,
     hederaAccount: null,
     description: null,
+    a2aEndpoint: null,
+    mcpEndpoint: null,
+    registry: null,
+    paymentAssets: null,
+    operatedAccounts: null,
   };
 
   try {
@@ -59,6 +69,11 @@ export async function resolveAgentEnsOnSepolia(
       bloxchainAccount,
       hederaAccount,
       description,
+      a2aEndpoint,
+      mcpEndpoint,
+      registry,
+      paymentAssets,
+      operatedAccounts,
     ] = await Promise.all([
       client.getEnsAddress({
         name: normalized,
@@ -99,6 +114,31 @@ export async function resolveAgentEnsOnSepolia(
         key: "description",
         universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
       }),
+      client.getEnsText({
+        name: normalized,
+        key: "agent.a2a",
+        universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
+      }),
+      client.getEnsText({
+        name: normalized,
+        key: "agent.mcp",
+        universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
+      }),
+      client.getEnsText({
+        name: normalized,
+        key: "agent.registry",
+        universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
+      }),
+      client.getEnsText({
+        name: normalized,
+        key: "agent.payment_assets",
+        universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
+      }),
+      client.getEnsText({
+        name: normalized,
+        key: "agent.operated_accounts",
+        universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER_SEPOLIA,
+      }),
     ]);
 
     const parsedDrop = maxTvlDropPctRaw ? Number(maxTvlDropPctRaw) : null;
@@ -117,6 +157,11 @@ export async function resolveAgentEnsOnSepolia(
         bloxchainAccount: bloxchainAccount ?? null,
         hederaAccount: hederaAccount ?? null,
         description: description ?? null,
+        a2aEndpoint: a2aEndpoint ?? null,
+        mcpEndpoint: mcpEndpoint ?? null,
+        registry: registry ?? null,
+        paymentAssets: paymentAssets ?? null,
+        operatedAccounts: operatedAccounts ?? null,
       },
       resolvedLive: Boolean(resolvedAddress),
     };

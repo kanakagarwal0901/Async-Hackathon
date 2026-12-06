@@ -101,6 +101,11 @@ export interface EnsResolution {
     bloxchainAccount: string | null;
     hederaAccount: string | null;
     description: string | null;
+    a2aEndpoint?: string | null;
+    mcpEndpoint?: string | null;
+    registry?: string | null;
+    paymentAssets?: string | null;
+    operatedAccounts?: string | null;
   };
 }
 

@@ -1,18 +1,16 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ChevronUp, ExternalLink, Loader2, Receipt } from "lucide-react";
 import type { LedgerRow, PnlSummary } from "@/types/sentinel";
 
 interface HederaLedgerPanelProps {
   ledger: LedgerRow[];
   pnlSummary: PnlSummary | null;
-  x402PriceHbar?: number | null;
+  x402PriceHbar: number | null;
   onRunX402AutoPay: () => void;
   busyAction: string | null;
 }
-
-type LedgerFilter = "ALL" | "REVENUE" | "COST" | "AUDIT";
 
 export function HederaLedgerPanel({
   ledger,
@@ -21,152 +19,183 @@ export function HederaLedgerPanel({
   onRunX402AutoPay,
   busyAction,
 }: HederaLedgerPanelProps) {
-  const [filter, setFilter] = useState<LedgerFilter>("ALL");
+  const [filter, setFilter] = useState<"ALL" | "REVENUE" | "COST" | "AUDIT">("ALL");
+  const [showAll, setShowAll] = useState(false);
 
-  const filteredLedger = useMemo(() => {
-    if (filter === "ALL") return ledger;
-    if (filter === "REVENUE") return ledger.filter((r) => r.kind.includes("REVENUE"));
-    if (filter === "COST") return ledger.filter((r) => r.kind.includes("COST"));
-    return ledger.filter((r) => r.kind.includes("HCS") || r.kind.includes("AUDIT"));
-  }, [ledger, filter]);
+  const revenueHbar = pnlSummary?.totalRevenueHbar ?? 0;
+  const costHbar = pnlSummary?.totalCostHbar ?? 0;
+  const netProfitHbar = pnlSummary?.netProfitHbar ?? Number((revenueHbar - costHbar).toFixed(4));
+  const isProfitable = netProfitHbar > 0;
 
-  const rev = pnlSummary?.totalRevenueHbar ?? 0;
-  const cost = pnlSummary?.totalCostHbar ?? 0;
-  const net = pnlSummary?.netProfitHbar ?? 0;
-  const totalFlow = rev + cost;
-  const revPct = totalFlow > 0 ? (rev / totalFlow) * 100 : 100;
+  const filtered = ledger.filter((row) => {
+    if (filter === "REVENUE") return row.amountHbar >= 0;
+    if (filter === "COST") return row.amountHbar < 0 && row.kind !== "HCS_AUDIT";
+    if (filter === "AUDIT") return row.kind === "HCS_AUDIT";
+    return true;
+  });
+
+  const visibleRows = showAll ? filtered : filtered.slice(0, 5);
 
   return (
-    <section className="mono-card rounded-2xl overflow-hidden anim-rise anim-d2">
-      <div className="px-5 py-4 border-b border-[var(--rule)] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[16px] font-semibold text-[var(--text)] tracking-tight">
-              Service Earnings &amp; Public Receipts (Hedera x402)
+    <section className="card-surface p-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <Receipt className="w-5 h-5 text-[var(--accent)]" />
+          <div>
+            <h2 className="text-[17px] font-semibold text-[var(--text)]">
+              Hedera x402 Revenue &amp; Cost Ledger
             </h2>
-            {pnlSummary?.hcsTopicId && (
-              <a
-                href={`https://hashscan.io/testnet/topic/${pnlSummary.hcsTopicId}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-0.5 px-2.5 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] text-[var(--text)] hover:underline"
-              >
-                Topic {pnlSummary.hcsTopicId} <ArrowUpRight className="w-3 h-3" />
-              </a>
-            )}
+            <p className="text-[13px] text-[var(--muted)]">
+              Counterparty fees earned (+{x402PriceHbar ?? 0.25} HBAR) minus on-chain oracle spend,
+              anchored to HCS.
+            </p>
           </div>
-          <p className="text-[13px] text-[var(--muted)] mt-0.5 tabular-nums">
-            {pnlSummary ? (
-              <>
-                Net Earnings{" "}
-                <strong className={pnlSummary.isProfitable ? "text-[var(--ok-text)]" : "text-[var(--err-text)]"}>
-                  {net >= 0 ? `+${net.toFixed(4)}` : net.toFixed(4)} HBAR
-                </strong>{" "}
-                · Fees Earned {rev.toFixed(2)} HBAR · Data Costs {cost.toFixed(4)} HBAR
-              </>
-            ) : (
-              "Shows small service fees earned by the guardian minus its data costs, recorded on Hedera."
-            )}
-          </p>
         </div>
 
         <button
           type="button"
           onClick={onRunX402AutoPay}
           disabled={busyAction !== null}
-          className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
+          className="btn-primary text-[13px] !px-4 !py-2 shrink-0"
         >
-          {busyAction === "x402"
-            ? "Processing Payment..."
-            : typeof x402PriceHbar === "number"
-              ? `Run Paid Safety Check (${x402PriceHbar} HBAR)`
-              : "Run Paid Safety Check (Live x402)"}
+          {busyAction === "x402" ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+          Run Paid x402 Check ({x402PriceHbar ?? 0.25} HBAR)
         </button>
       </div>
 
-      <div className="px-5 py-3 border-b border-[var(--rule)] bg-[var(--surface-muted)] flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(["ALL", "REVENUE", "COST", "AUDIT"] as LedgerFilter[]).map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => setFilter(item)}
-              className={`px-3 py-1 rounded-full text-[13px] transition-colors ${
-                filter === item
-                  ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] font-medium"
-                  : "bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--muted)] hover:text-[var(--text)]"
+      {/* 3 clean P&L summary boxes */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-xl bg-[var(--bg)] p-4">
+          <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">Revenue Earned</p>
+          <p className="text-[20px] font-semibold text-[var(--safe)] mt-1 tabular-nums">
+            +{revenueHbar.toFixed(4)} HBAR
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--bg)] p-4">
+          <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">
+            Compute &amp; HCS Spend
+          </p>
+          <p className="text-[20px] font-semibold text-[var(--danger)] mt-1 tabular-nums">
+            -{costHbar.toFixed(4)} HBAR
+          </p>
+        </div>
+        <div className="rounded-xl bg-[var(--bg)] p-4 flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] uppercase tracking-wide text-[var(--muted)]">Net Profit</p>
+            <p
+              className={`text-[20px] font-semibold mt-1 tabular-nums ${
+                isProfitable ? "text-[var(--safe)]" : "text-[var(--text)]"
               }`}
             >
-              {item === "ALL"
-                ? "All Receipts"
-                : item === "REVENUE"
-                  ? "Fees Earned"
-                  : item === "COST"
-                    ? "Data Costs"
-                    : "Safety Audits"}
+              {netProfitHbar >= 0 ? "+" : ""}
+              {netProfitHbar.toFixed(4)} HBAR
+            </p>
+          </div>
+          {pnlSummary?.hcsTopicId && (
+            <a
+              href={`https://hashscan.io/testnet/topic/${pnlSummary.hcsTopicId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline shrink-0"
+            >
+              HCS {pnlSummary.hcsTopicId} <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Clean filter pills */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {(["ALL", "REVENUE", "COST", "AUDIT"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setFilter(tab)}
+              className={`rounded-full px-3 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
+                filter === tab
+                  ? "bg-[var(--text)] text-[var(--surface)]"
+                  : "bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              {tab === "ALL" ? `All (${ledger.length})` : tab.charAt(0) + tab.slice(1).toLowerCase()}
             </button>
           ))}
         </div>
 
-        {totalFlow > 0 && (
-          <div className="flex items-center gap-3 min-w-[220px]">
-            <div className="w-32 h-2 rounded-full overflow-hidden bg-[var(--track)] flex">
-              <div
-                style={{ width: `${revPct}%` }}
-                className="h-full bg-[var(--fill)] transition-[width] duration-500 ease-out"
-              />
-              <div className="w-[2px] h-full bg-[var(--surface-solid)]" />
-              <div
-                style={{ width: `${100 - revPct}%` }}
-                className="h-full bg-[var(--fill-soft)] opacity-50 transition-[width] duration-500 ease-out"
-              />
-            </div>
-            <span className="text-[12px] text-[var(--muted)] tabular-nums">
-              {revPct.toFixed(1)}% kept as profit
-            </span>
-          </div>
+        {pnlSummary?.hederaAccountId && (
+          <a
+            href={`https://hashscan.io/testnet/account/${pnlSummary.hederaAccountId}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
+          >
+            Agent {pnlSummary.hederaAccountId} ({pnlSummary.liveHbarBalance ?? "—"} HBAR){" "}
+            <ExternalLink className="w-3 h-3" />
+          </a>
         )}
       </div>
 
-      <div className="divide-y divide-[var(--rule)] max-h-64 overflow-y-auto">
-        {filteredLedger.length === 0 ? (
-          <div className="px-5 py-6 text-[13px] text-[var(--faint)]">
-            {ledger.length === 0
-              ? "No receipts recorded yet in this session. Start the local agent on port 4020 to settle live Hedera x402 payments or load historical HCS proofs."
-              : "No receipts match the selected filter."}
+      {/* Compact ledger rows */}
+      <div className="space-y-2">
+        {visibleRows.length === 0 ? (
+          <div className="rounded-xl bg-[var(--bg)] py-8 text-center text-[13px] text-[var(--muted)]">
+            No receipts yet — click Run Paid x402 Check above to record a live HashScan roundtrip.
           </div>
         ) : (
-          filteredLedger.map((row) => (
+          visibleRows.map((row) => (
             <div
               key={row.id}
-              className="px-5 py-3 flex items-start justify-between gap-4 text-[13px] hover:bg-[var(--surface-muted)] transition-colors"
+              className="rounded-xl bg-[var(--bg)] px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
             >
               <div className="min-w-0">
-                <div className="font-medium text-[var(--text)]">{row.description}</div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--faint)] tabular-nums">
-                  <span>{new Date(row.timestamp).toLocaleTimeString()}</span>
-                  <span>·</span>
-                  <span>{row.status === "SETTLED_ONCHAIN" ? "Verified on Hedera" : "Local log"}</span>
-                  {row.hashscanUrl && (
-                    <a
-                      href={row.hashscanUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-[var(--text)] underline underline-offset-2"
-                    >
-                      Public Receipt <ArrowUpRight className="w-3 h-3" />
-                    </a>
-                  )}
-                </div>
+                <p className="font-medium text-[var(--text)] truncate">{row.description}</p>
+                <p className="text-[11px] text-[var(--muted)] mt-0.5">{row.status}</p>
               </div>
-              <div className="tabular-nums font-medium shrink-0 text-right text-[var(--text)]">
-                {row.amountHbar >= 0 ? `+${row.amountHbar.toFixed(4)}` : row.amountHbar.toFixed(4)}{" "}
-                <span className="text-[11px] text-[var(--faint)] font-normal">HBAR</span>
+              <div className="flex items-center gap-3 shrink-0">
+                <span
+                  className={`font-semibold tabular-nums ${
+                    row.amountHbar >= 0 ? "text-[var(--safe)]" : "text-[var(--danger)]"
+                  }`}
+                >
+                  {row.amountHbar >= 0 ? "+" : ""}
+                  {row.amountHbar.toFixed(4)} HBAR
+                </span>
+                {row.hashscanUrl && (
+                  <a
+                    href={row.hashscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
+                  >
+                    HashScan <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             </div>
           ))
         )}
       </div>
+
+      {filtered.length > 5 && (
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="btn-secondary text-[12px] !px-4 !py-1.5"
+          >
+            {showAll ? (
+              <>
+                Show Fewer <ChevronUp className="w-3.5 h-3.5" />
+              </>
+            ) : (
+              <>
+                Show All {filtered.length} Receipts <ChevronDown className="w-3.5 h-3.5" />
+              </>
+            )}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
