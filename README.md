@@ -221,24 +221,39 @@ Without **ENSv2**, SentinelYield would be a closed server with hidden config val
 
 ### 4.3 ParticleCS Bloxchain Protocol
 
-#### How We Used & Integrated Bloxchain
-- **Multi-Actor Governed `BasicAccount` ([`contracts/scripts/setup-bloxchain.mts`](contracts/scripts/setup-bloxchain.mts)):**  
-  Deployed a live **Bloxchain `BasicAccount`** (`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`) on Ethereum Sepolia using `@bloxchain/contracts` and `@bloxchain/sdk` (`BasicFactory`, `GuardController`, `RuntimeRBAC`, `MetaTransactionSigner`). Roles are split across three separate keys—`owner` (`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`), `broadcaster`, and `recovery`—so no single compromised key controls everything.
-- **Dynamic Whitelist Discovery & Revert Proofs ([`agent/src/bloxchainExecutor.ts`](agent/src/bloxchainExecutor.ts)):**  
-  Before running transactions, `BloxchainPoolExecutor` queries `guard.getFunctionWhitelistTargets(...)` straight from chain state (no hardcoded targets). Allowed calls (`approve(address,uint256)` on whitelisted `MockUSDC` and `deposit`/`withdraw`/`emergencyWithdraw` on `GuardedYieldPool` A/B) are signed with `MetaTransactionSigner` (`SIGN_META_REQUEST_AND_APPROVE`) and sent by the broadcaster. Any unauthorized call—like an attempted `transfer(0x...dEaD, 1000)`—is rejected on-chain and translated cleanly via `explainError(...)`.
+#### Why SentinelYield Needs ParticleCS Bloxchain
+Without **ParticleCS Bloxchain**, an autonomous DeFi agent runs on a raw private key that can approve or transfer funds anywhere if the backend is ever hacked or misbehaves. Integrating `@bloxchain/contracts` and `@bloxchain/sdk` gives SentinelYield an **on-chain permission firewall (`BasicAccount`)** that makes unauthorized drains mathematically impossible at the smart-contract level—no matter what our off-chain code or AI decides.
 
-#### Live Verified Bloxchain Proofs & Builder Feedback
+#### What ParticleCS Contributed & Bloxchain Directions We Built With
+Using ParticleCS's official **Sepolia `BasicFactory`**, **`BasicAccount`**, **`GuardController`**, **`RuntimeRBAC`**, **`MetaTransactionSigner`**, and **`explainError(...)`**, we explored and applied all four core Bloxchain design patterns:
+
+1. **Multi-Actor Accounts (`owner` / `broadcaster` / `recovery`):**  
+   In [`contracts/scripts/setup-bloxchain.mts`](contracts/scripts/setup-bloxchain.mts), we minted a live **`BasicAccount`** ([`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`](https://sepolia.etherscan.io/address/0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11)) with permissions split across three distinct actors: human **`owner`** (`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`), automated **`broadcaster`** (submits agent meta-transactions), and **`recovery`** (safety fallback). No single wallet holds unchecked control.
+2. **Coordinated Account Architecture Across Treasuries & Chains:**  
+   Instead of putting every function in one hot EOA, our governed Bloxchain **`BasicAccount`** (`0xbB3c...D1B11`), non-custodial **`SentinelAutopilotVaultV2`** (`0xf1dB...836B`), Demo **`Treasury`** (`0xFAa4...605D`), and Hedera operator account (`0.0.11073932`) coordinate across Sepolia and Hedera—linked together on-chain inside ENSv2 (`agent.operated_accounts`) and `agent.registry`. *(Next step post-hackathon: deploy dedicated Bloxchain `BasicAccount`s for each strategy vault and treasury into a full multi-Account fleet.)*
+3. **Review-Before-Settle & Rule-Gated Execution Flows:**  
+   We configured our `BasicAccount` with an **`86,400s` (24-hour) `timeLockPeriodSec`** alongside pre-registered `GuardController` + `RuntimeRBAC` rules ([`setup-bloxchain.mts`](contracts/scripts/setup-bloxchain.mts)). Routine, safe pool actions (`approve(address,uint256)` on `MockUSDC`, plus `deposit(uint256)`, `withdraw(uint256)`, and `emergencyWithdraw()` strictly on whitelisted `GuardedYieldPool` A/B) execute cleanly via EIP-712 `MetaTransactionSigner` (`SIGN_META_REQUEST_AND_APPROVE` -> `requestAndApproveExecution`). Any unapproved function or sensitive ownership/rule change stays blocked or subject to review/timelock rather than settling blindly.
+4. **Composable Stack (DeFi + Identity + Guardrails + Payments):**  
+   SentinelYield plugs Bloxchain guardrails directly into live DeFi (`GuardedYieldPool` A/B & `MockUSDC`), **ENSv2 identity** (`sentinelyield.eth` publishes `agent.bloxchain_account`), and **Hedera x402 payments** (risk scans paid in HBAR route Sepolia execution through Bloxchain's on-chain whitelist).
+
+#### Evolution Across Git Commits & Dynamic On-Chain Whitelist Check
+- **`235c855` -> `8eb6407`:** Registered official Sepolia Bloxchain deployment addresses, split `owner`/`broadcaster`/`recovery` keys, whitelisted Pool A/B + `MockUSDC`, and proved both `ALLOWED` and `REJECTED` transactions on-chain.
+- **`453c392` -> `8d94f7b` -> `d90cb18`:** Built [`agent/src/bloxchainExecutor.ts`](agent/src/bloxchainExecutor.ts), removed all hardcoded target fallbacks so `BloxchainPoolExecutor` calls `guard.getFunctionWhitelistTargets(...)` **live from Sepolia** before every test, added human-readable revert parsing via `explainError(...)`, and exposed live test controls in [`EnsGuardrailPanel.tsx`](web/src/components/EnsGuardrailPanel.tsx).
+
+#### Live Verified Bloxchain Proofs Beyond Localhost
 - **Governed `BasicAccount`:** [`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`](https://sepolia.etherscan.io/address/0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11)
-- **Live `ALLOWED` Execution Proof:** [`0x1aef06...82f55e`](https://sepolia.etherscan.io/tx/0x1aef0635853ac60db5d21432fa777ab482f312abd24a6fb93a6b24415c82f55e)
-- **Live `REJECTED` Rogue Call Proof:** Blocked unauthorized caller (`NoPermission: Caller 0x6FB09968970cA432D879448732fBEE2Da92766Dd does not have permission`)
-- **Full Feedback Document:** [`FEEDBACK.md`](FEEDBACK.md) *(referenced by our Bloxchain Builder Feedback submission)*.
+- **Live `ALLOWED` Execution Proof (`approve` on whitelisted `MockUSDC`):** [`0x1aef06...82f55e`](https://sepolia.etherscan.io/tx/0x1aef0635853ac60db5d21432fa777ab482f312abd24a6fb93a6b24415c82f55e)
+- **Live `REJECTED` Rogue Call Proof (`transfer(0x...dEaD, 1000)` blocked on-chain):** `NoPermission: Caller 0x6FB09968970cA432D879448732fBEE2Da92766Dd does not have permission`
+- **Try It Live:** Open **Safety & Proofs** on [`sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app) and click **Allowed Action** vs **Blocked Action** (`POST /api/bloxchain/test`).
+- **Full Builder Feedback File:** See root-level [`FEEDBACK.md`](FEEDBACK.md) *(linked in our Bloxchain Builder Feedback submission)*.
 
-#### Developer Feedback & Comments Summary ([`FEEDBACK.md`](FEEDBACK.md))
-- **What Worked Well:** Splitting `owner`/`broadcaster`/`recovery` roles gave real protection against agent key theft, EIP-712 `MetaTransactionSigner` mapped cleanly onto our agent execution loop, and `explainError(...)` quickly decoded custom permission reverts.
-- **Friction Points & SDK Suggestions (detailed in [`FEEDBACK.md`](FEEDBACK.md)):**
-  1. Export typed factory/deployment constants directly from `@bloxchain/sdk` instead of reading `node_modules/@bloxchain/contracts/official-deployed-addresses.json` from the filesystem.
-  2. Add a single fluent policy helper (e.g. `account.allow(role).call(target, sig)`) that bundles `GuardController` registration/whitelisting with `RuntimeRBAC` bitmap setup into one transaction.
-  3. Clarify docs comparing 1-step `SIGN_META_REQUEST_AND_APPROVE` vs 2-step `executeWithTimeLock`, add a `.simulateGuardedCall(...)` pre-flight check, and support gas multipliers in `GuardController` helpers for 25s automated loops.
+#### Developer Feedback & Long-Term Bloxchain Plan ([`FEEDBACK.md`](FEEDBACK.md))
+- **What Worked Well:** Splitting `owner`/`broadcaster`/`recovery` roles gave clear protection against agent key compromise, `MetaTransactionSigner` mapped smoothly onto our automated loop, and `explainError(...)` quickly translated raw revert bytes into readable permission messages.
+- **Concrete SDK Feedback & Suggestions (full details in [`FEEDBACK.md`](FEEDBACK.md)):**
+  1. Export typed factory/deployment constants straight from `@bloxchain/sdk` instead of reading `node_modules/@bloxchain/contracts/official-deployed-addresses.json` from the filesystem.
+  2. Provide a one-call policy builder (`account.allow(role).call(target, sig)`) combining `GuardController` whitelist registration and `RuntimeRBAC` bitmap setup in a single transaction.
+  3. Clarify docs comparing instant `SIGN_META_REQUEST_AND_APPROVE` vs 2-step `executeWithTimeLock` hold flows, add `.simulateGuardedCall(...)`, and allow gas multipliers in `GuardController` helpers for 25s agent loops.
+- **What Comes Next:** Expand from one governed `BasicAccount` into a coordinated multi-account fleet across Aave V3, Compound V3, and Treasury vaults with dedicated `executeWithTimeLock` human sign-off for high-value rebalances.
 
 ---
 
