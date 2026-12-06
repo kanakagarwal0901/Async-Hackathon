@@ -113,7 +113,7 @@ cd ../agent && npm install && npm test && npm run build && npm start
 cd ../web && npm install && npm run build && npm start
 ```
 
-- **Live Agent Backend (Render):** `https://sentinelyield-agent.onrender.com`
+- **Live Web App (Vercel):** [`https://sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app)
+- **Live Agent Backend (Render):** [`https://sentinelyield-agent.onrender.com`](https://sentinelyield-agent.onrender.com)
 - **Live A2A Agent Card:** [`https://sentinelyield-agent.onrender.com/.well-known/agent.json`](https://sentinelyield-agent.onrender.com/.well-known/agent.json)
 - **Live MCP JSON-RPC Endpoint:** `POST https://sentinelyield-agent.onrender.com/api/mcp`
-- **Local Web UI:** `http://localhost:3000`
