@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, Menu, Moon, RefreshCw, Sun, Wallet, X } from "lucide-react";
+import { ArrowUpRight, LogOut, Menu, Moon, RefreshCw, Sun, Wallet, X } from "lucide-react";
 import type { WorkspaceTab } from "@/types/sentinel";
 
 interface AppleNavProps {
@@ -9,6 +9,7 @@ interface AppleNavProps {
   onSelectTab: (tab: WorkspaceTab) => void;
   connectedWallet: string | null;
   onConnectWallet: () => void;
+  onDisconnectWallet: () => void;
   sepoliaAccount: string;
   sepoliaBalance: string | null;
   hederaAccount: string;
@@ -32,6 +33,7 @@ export function AppleNav({
   onSelectTab,
   connectedWallet,
   onConnectWallet,
+  onDisconnectWallet,
   sepoliaAccount,
   sepoliaBalance,
   hederaAccount,
@@ -150,18 +152,33 @@ export function AppleNav({
             </a>
           )}
 
-          <button
-            type="button"
-            onClick={onConnectWallet}
-            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap ${
-              connectedWallet ? "mono-btn-primary" : "mono-btn-secondary"
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5 shrink-0" />
-            {connectedWallet
-              ? `${connectedWallet.slice(0, 6)}...${connectedWallet.slice(-4)}`
-              : "Connect Wallet"}
-          </button>
+          {connectedWallet ? (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full mono-btn-primary text-[12px] font-medium whitespace-nowrap tabular-nums">
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+                {connectedWallet.slice(0, 6)}...{connectedWallet.slice(-4)}
+              </span>
+              <button
+                type="button"
+                onClick={onDisconnectWallet}
+                aria-label="Disconnect wallet"
+                title="Disconnect Wallet"
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full status-err-pill text-[12px] font-medium whitespace-nowrap hover:opacity-85 transition-opacity"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Disconnect</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onConnectWallet}
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full mono-btn-secondary text-[12px] font-medium whitespace-nowrap"
+            >
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
+              Connect Wallet
+            </button>
+          )}
 
           <button
             type="button"
@@ -212,16 +229,32 @@ export function AppleNav({
               <Moon className="w-4 h-4" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={onConnectWallet}
-            className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-[12px] font-medium whitespace-nowrap ${
-              connectedWallet ? "mono-btn-primary" : "mono-btn-secondary"
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            {connectedWallet ? `${connectedWallet.slice(0, 4)}..` : "Wallet"}
-          </button>
+          {connectedWallet ? (
+            <div className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full mono-btn-primary text-[12px] font-medium whitespace-nowrap tabular-nums">
+                <Wallet className="w-3.5 h-3.5" />
+                {connectedWallet.slice(0, 4)}..
+              </span>
+              <button
+                type="button"
+                onClick={onDisconnectWallet}
+                aria-label="Disconnect wallet"
+                title="Disconnect Wallet"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full status-err-pill hover:opacity-85 transition-opacity shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onConnectWallet}
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-full mono-btn-secondary text-[12px] font-medium whitespace-nowrap"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Wallet
+            </button>
+          )}
           <button
             type="button"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
@@ -272,6 +305,19 @@ export function AppleNav({
             >
               Refresh Live Rates
             </button>
+            {connectedWallet && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDisconnectWallet();
+                  setMobileOpen(false);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full status-err-pill font-medium"
+              >
+                <LogOut className="w-3 h-3" />
+                Disconnect Wallet
+              </button>
+            )}
             {hederaAccount && (
               <a
                 href={`https://hashscan.io/testnet/account/${hederaAccount}`}

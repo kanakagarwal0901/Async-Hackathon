@@ -449,6 +449,11 @@ export default function SentinelYieldConsole() {
       } catch {
         // user kept current chain
       }
+      try {
+        localStorage.removeItem("sentinelyield-wallet-disconnected");
+      } catch {
+        // Ignore storage errors
+      }
       await applyConnectedAccount(accounts[0], true);
     } catch (err) {
       setActionBanner({
@@ -457,6 +462,35 @@ export default function SentinelYieldConsole() {
         detail: err instanceof Error ? err.message : "Could not connect wallet.",
       });
     }
+  };
+
+  const disconnectBrowserWallet = async () => {
+    try {
+      localStorage.setItem("sentinelyield-wallet-disconnected", "1");
+    } catch {
+      // Ignore storage errors
+    }
+    const eth = getEthereumProvider();
+    if (eth) {
+      try {
+        await eth.request({
+          method: "wallet_revokePermissions",
+          params: [{ eth_accounts: {} }],
+        });
+      } catch {
+        // Older EIP-1193 wallets may not support wallet_revokePermissions
+      }
+    }
+    setSelectedTokenSymbol(null);
+    setSelectedPoolId(null);
+    setWithdrawAmounts({});
+    setSepoliaBalance(null);
+    await applyConnectedAccount(null, false);
+    setActionBanner({
+      tone: "info",
+      title: "Wallet Disconnected",
+      detail: "Your MetaMask session has been disconnected. Connect again anytime to manage deposits.",
+    });
   };
 
   const fetchPnlLedger = useCallback(async () => {
@@ -497,6 +531,10 @@ export default function SentinelYieldConsole() {
     if (eth) {
       void (async () => {
         try {
+          const manuallyDisconnected =
+            typeof window !== "undefined" &&
+            localStorage.getItem("sentinelyield-wallet-disconnected") === "1";
+          if (manuallyDisconnected) return;
           const existing = (await eth.request({ method: "eth_accounts" })) as string[];
           if (mounted && Array.isArray(existing) && existing.length > 0 && existing[0]) {
             await applyConnectedAccount(existing[0], false);
@@ -507,6 +545,13 @@ export default function SentinelYieldConsole() {
       })();
       const onAccountsChanged = (accountsArg: unknown) => {
         const arr = Array.isArray(accountsArg) ? (accountsArg as string[]) : [];
+        if (arr[0]) {
+          try {
+            localStorage.removeItem("sentinelyield-wallet-disconnected");
+          } catch {
+            // ignore
+          }
+        }
         void applyConnectedAccount(arr[0] ?? null, Boolean(arr[0]));
       };
       const onChainChanged = () => {
@@ -1349,6 +1394,7 @@ export default function SentinelYieldConsole() {
         onSelectTab={setActiveTab}
         connectedWallet={connectedWallet}
         onConnectWallet={() => void connectBrowserWallet()}
+        onDisconnectWallet={() => void disconnectBrowserWallet()}
         sepoliaAccount={sepoliaAccount}
         sepoliaBalance={sepoliaBalance}
         hederaAccount={hederaAccount}
