@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: sentinelyield-agent
+    runtime: node
+    rootDir: agent
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: 4020
+      - key: AGENT_ENS_NAME
+        value: sentinelyield.eth
+      - key: SEPOLIA_RPC_URL
+        value: https://ethereum-sepolia-rpc.publicnode.com
+      - key: HEDERA_RPC_URL
+        value: https://testnet.hashio.io/api
+      - key: HEDERA_ACCOUNT_ID
+        value: 0.0.11073932
+      - key: HEDERA_HCS_TOPIC_ID
+        value: 0.0.11750161
+      - key: SENTINEL_AUTOPILOT_VAULT_ADDRESS
+        value: 0xf1dB68F11D1E9c9Ad82c1bc52aaA7bF2fE26836B
+      - key: YIELD_POOL_A_ADDRESS
+        value: 0x20F7DDB8A690593459fBB43B340ACdEc031309fE
+      - key: YIELD_POOL_B_ADDRESS
+        value: 0x5De5A212c3198579cF45038DF1CF77348463117A
+      - key: TREASURY_ADDRESS
+        value: 0xFAa404D8BE9Ed5644e98A14b4bBA6c432143605D
+      - key: BLOXCHAIN_GOVERNED_ACCOUNT
+        value: 0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11
+      - key: SEPOLIA_PRIVATE_KEY
+        sync: false
+      - key: HEDERA_PRIVATE_KEY
+        sync: false
+      - key: HEDERA_CLIENT_ACCOUNT_ID
+        sync: false
+      - key: HEDERA_CLIENT_PRIVATE_KEY
+        sync: false
+      - key: AGENT_SEPOLIA_PRIVATE_KEY
+        sync: false
+
+  - type: web
+    name: sentinelyield-web
+    runtime: node
+    rootDir: web
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NEXT_PUBLIC_AGENT_ENS_NAME
+        value: sentinelyield.eth
+      - key: NEXT_PUBLIC_SEPOLIA_RPC_URL
+        value: https://ethereum-sepolia-rpc.publicnode.com
+      - key: NEXT_PUBLIC_AGENT_API_URL
+        sync: false
