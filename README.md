@@ -174,32 +174,48 @@ Without **Hedera**, SentinelYield would only be a passive Ethereum Sepolia watch
 
 ### 4.2 ENSv2 (`sentinelyield.eth`)
 
-#### How We Used & Integrated ENSv2
-- **On-Chain Registration & Custom Resolver ([`SentinelEnsResolver.sol`](contracts/contracts/SentinelEnsResolver.sol), [`setup-ensv2.mts`](contracts/scripts/setup-ensv2.mts)):**  
-  Registered `sentinelyield.eth` on Sepolia via ENSv2 `ETHRegistrar` (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`) and deployed an ENSIP-10 / ENSIP-5 / ENSIP-9 / EIP-137 compatible resolver (`0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`), resolved live through canonical **ENSv2 `UniversalResolverV2`** (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`).
-- **Live Policy Config & Agent Discovery ([`agent/src/ensService.ts`](agent/src/ensService.ts), [`update-ensv2-records.mts`](contracts/scripts/update-ensv2-records.mts)):**  
-  SentinelYield uses ENS text records as both its runtime rulebook and public directory (also viewable live in [`EnsGuardrailPanel.tsx`](web/src/components/EnsGuardrailPanel.tsx) via [`web/src/app/api/ens/resolve/route.ts`](web/src/app/api/ens/resolve/route.ts)):
-  - **Risk Rules:** `policy.max_tvl_drop_pct` (`50`) and `policy.window_sec` (`600`) auto-configure `PoolAnomalyDetector` on boot.
-  - **Agent Endpoints:** `agent.a2a` (`/.well-known/agent.json`), `agent.mcp` (`/api/mcp`), and `agent.x402_endpoint` (`/api/x402/protect`).
-  - **Linked Accounts:** `agent.registry`, `agent.payment_assets`, and `agent.operated_accounts`, tying together our Sepolia Bloxchain `BasicAccount` (`0xbB3c...D1B11`), `Treasury` (`0xFAa4...605D`), and Hedera account (`0.0.11073932`).
+#### Why SentinelYield Needs ENSv2 (Not a Cosmetic Name Tag)
+Without **ENSv2**, SentinelYield would be a closed server with hidden config values and disconnected wallets on Ethereum and Hedera. By making **`sentinelyield.eth`** our live on-chain control plane—always resolved cleanly through canonical **ENSv2 `UniversalResolverV2`** (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`) with zero hardcoded fallbacks—ENSv2 powers three real functions the system cannot run properly without:
 
-#### Live Verified ENSv2 Proofs (Ethereum Sepolia)
+1. **Verifiable Identity Across Two Blockchains:** Instead of trusting a random URL or copying raw hex addresses, anyone (or any partner agent) can resolve `sentinelyield.eth` to verify the exact Sepolia `Bloxchain BasicAccount` (`0xbB3c...D1B11`), `Treasury` (`0xFAa4...605D`), and Hedera Testnet account (`0.0.11073932`) tied to this agent (`agent.operated_accounts` & `agent.registry`).
+2. **Instant Agent Discovery (`A2A`, `MCP`, and `x402` Paywall):** Other AI agents only need the human-readable name `sentinelyield.eth`. One batched query discovers our live **A2A Agent Card** (`/.well-known/agent.json`), our live **MCP JSON-RPC server** (`/api/mcp`), and our paid **Hedera x402 endpoint** (`/api/x402/protect`) along with accepted payment assets (`HBAR, mUSDC`).
+3. **Public On-Chain Risk Rules (`policy.*`):** On boot (`syncPolicyFromEns()` in [`agent/src/server.ts`](agent/src/server.ts)), the backend resolves `policy.max_tvl_drop_pct` (`50`) and `policy.window_sec` (`600`) from Ethereum Sepolia and loads them straight into `PoolAnomalyDetector` before scanning begins. Depositors can audit active protection rules directly on-chain rather than trusting hidden `.env` settings.
+
+#### How ENSv2 Grew Across Our Architecture (Zero-Hardcode Engineering)
+- **On-Chain Registration & Custom ENSIP-10 Resolver (`0b9dbaf`):** Registered `sentinelyield.eth` via Sepolia ENSv2 `ETHRegistrar` (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`) in [`setup-ensv2.mts`](contracts/scripts/setup-ensv2.mts) and deployed [`SentinelEnsResolver.sol`](contracts/contracts/SentinelEnsResolver.sol) (`0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`), implementing `resolve(bytes,bytes)` (ENSIP-10), `text(bytes32,string)` (ENSIP-5), and `addr(bytes32,uint256)` (ENSIP-9) so `UniversalResolverV2` routes queries directly to it.
+- **Zero Hardcodes & Boot Policy Binding (`8d94f7b`, `e4fc1a8`):** Removed all fallback/hardcoded target defaults and batched all 13 live ENS queries via `Promise.all` inside [`agent/src/ensService.ts`](agent/src/ensService.ts) and [`web/src/app/api/ens/resolve/route.ts`](web/src/app/api/ens/resolve/route.ts), wiring boot-time risk threshold sync (`syncPolicyFromEns()`).
+- **Live A2A, MCP & Production Endpoint Binding (`d90cb18`, `1cad5dd`, `7f3e61e`):** Parameterized [`update-ensv2-records.mts`](contracts/scripts/update-ensv2-records.mts) so `sentinelyield.eth` on Sepolia points directly to our live public Render deployment (`https://sentinelyield-agent.onrender.com`)—exposing live A2A, MCP, `x402`, and multi-chain account ownership to the public web dashboard ([`EnsGuardrailPanel.tsx`](web/src/components/EnsGuardrailPanel.tsx)) and MCP tool `get_ens_identity`.
+
+#### Live ENSv2 Text Records & On-Chain Proofs (Sepolia)
 - **UniversalResolverV2:** `0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`
 - **SentinelEnsResolver:** [`0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf`](https://sepolia.etherscan.io/address/0xf9dab2582ca57d82fce69ca7a7bd285fffad27cf)
 - **Owner Address:** [`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`](https://sepolia.etherscan.io/address/0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400)
-- **Live Text Record Transactions:**
-  - `agent.a2a`: [`0x5d6452...100083`](https://sepolia.etherscan.io/tx/0x5d645269292ba3620cd156a97f34e85116974cee08456c24ed0bcbae00100083)
-  - `agent.mcp`: [`0x0b716b...424fb`](https://sepolia.etherscan.io/tx/0x0b716be8d5833554c99aec1bed7503c6b04ede2352e4f6b1c5288ff6ba0424fb)
-  - `agent.registry`: [`0x03ee05...692731`](https://sepolia.etherscan.io/tx/0x03ee05dfcc0a9c541fec0edec6fa86054d4ea71d0d5d628f4db820eaca692731)
-  - `agent.payment_assets`: [`0x19cfc6...ff982`](https://sepolia.etherscan.io/tx/0x19cfc62ae7ee4ef85dcca64fa88353d495013e68854cc338dd03b541410ff982)
-  - `agent.operated_accounts`: [`0xcce64b...ea1e7`](https://sepolia.etherscan.io/tx/0xcce64ba950312a1e98d0771d8029397b9635161e72d800ce350231fc1f7ea1e7)
+
+| ENSv2 Key on `sentinelyield.eth` | What It Powers Live | Verified Sepolia Proof |
+| :--- | :--- | :--- |
+| **`policy.max_tvl_drop_pct` / `policy.window_sec`** | Sets `50%` / `600s` risk trigger dynamically on agent boot (`syncPolicyFromEns`) | Set via [`setup-ensv2.mts`](contracts/scripts/setup-ensv2.mts) & read live via `UniversalResolverV2` |
+| **`agent.a2a`** | Discovers live A2A Agent Card (`https://sentinelyield-agent.onrender.com/.well-known/agent.json`) | [`0x5d6452...100083`](https://sepolia.etherscan.io/tx/0x5d645269292ba3620cd156a97f34e85116974cee08456c24ed0bcbae00100083) |
+| **`agent.mcp`** | Discovers live JSON-RPC 2.0 MCP server (`https://sentinelyield-agent.onrender.com/api/mcp`) | [`0x0b716b...424fb`](https://sepolia.etherscan.io/tx/0x0b716be8d5833554c99aec1bed7503c6b04ede2352e4f6b1c5288ff6ba0424fb) |
+| **`agent.x402_endpoint`** | Points callers to the live Hedera x402 paywall (`/api/x402/protect`) | Updated live in commit [`7f3e61e`](https://github.com/kanakagarwal0901/Async-Hackathon/commit/7f3e61e) |
+| **`agent.registry`** | Publishes verified HCS Topic (`0.0.11750161`) & Bloxchain `BasicAccount` (`0xbB3c...D1B11`) | [`0x03ee05...692731`](https://sepolia.etherscan.io/tx/0x03ee05dfcc0a9c541fec0edec6fa86054d4ea71d0d5d628f4db820eaca692731) |
+| **`agent.payment_assets`** | Tells external agents how to pay (`HBAR` on Hedera Testnet, `mUSDC` on Sepolia) | [`0x19cfc6...ff982`](https://sepolia.etherscan.io/tx/0x19cfc62ae7ee4ef85dcca64fa88353d495013e68854cc338dd03b541410ff982) |
+| **`agent.operated_accounts`** | Cryptographically binds Sepolia Bloxchain, Treasury, and Hedera `0.0.11073932` together | [`0xcce64b...ea1e7`](https://sepolia.etherscan.io/tx/0xcce64ba950312a1e98d0771d8029397b9635161e72d800ce350231fc1f7ea1e7) |
+
+#### Live ENSv2 Demo Beyond Localhost (Zero Hardcoded Values)
+- Click **Verify** inside **Safety & Proofs** on the live dashboard ([`sentinelyield-web.vercel.app`](https://sentinelyield-web.vercel.app)) or run `GET /api/ens/resolve?name=sentinelyield.eth` on the live Render backend: both resolve live Sepolia state straight through `UniversalResolverV2` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`) every single time.
+- Try typing any other `.eth` name into the **ENSv2 Identity & A2A/MCP** lookup box—the UI dynamically resolves its real on-chain address and agent records with zero static overrides.
 
 #### Developer Feedback & Comments (ENSv2)
-- **What Worked Well:** Using `viem`'s `getEnsAddress` and `getEnsText` against `UniversalResolverV2` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`) with batch HTTP transport (`Promise.all` across 12 text keys) made live runtime discovery fast and clean. Using ENS for live risk thresholds + A2A/MCP discovery is far more useful than static address lookups.
+- **What Worked Well:** Using `viem`'s `getEnsAddress` and `getEnsText` against `UniversalResolverV2` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`) with HTTP batching (`Promise.all` across 13 lookups) made live runtime discovery fast and dependable. Writing `SentinelEnsResolver.sol` with ENSIP-10 `resolve(bytes,bytes)` let us serve custom `policy.*` and `agent.*` metadata cleanly without fighting complex wrappers.
 - **Friction Points We Ran Into:**
-  1. **Sepolia Testnet Registration Flow (`setup-ensv2.mts`):** Registering programmatically via ENSv2 `ETHRegistrar` required fetching Circle Sepolia USDC prices, swapping WETH -> USDC on Uniswap V3 Router02 when a wallet lacked USDC, sending `commit()`, waiting for maturity, and calling `register()`. That is quite heavy for automated scripts.
-  2. **No Standard Text-Key Schema Yet for Agents:** Because different teams name keys slightly differently (`agent.a2a`, `agent.mcp`, `agent.x402_endpoint`, `policy.*`, `agent.operated_accounts`), agents need to poll 10+ keys individually instead of reading one shared manifest format.
-- **Comment / Suggestion:** Adding a tiny TypeScript helper package for ENSv2 commit/register flows and standardizing an official ENSIP schema for AI agent keys (`a2a`, `mcp`, `x402`, `policy`) would make agent-to-agent discovery seamless.
+  1. **Sepolia Testnet Registration Flow (`setup-ensv2.mts`):** Programmatic registration through ENSv2 `ETHRegistrar` required pricing queries in Circle Sepolia USDC, swapping WETH -> USDC on Uniswap V3 Router02 if a wallet lacked USDC, sending `commit()`, waiting 65s for commitment maturity, and calling `register()`. That makes automated onboarding scripts surprisingly heavy.
+  2. **No Official Key Standard Yet for AI Agents:** Because teams invent slightly different keys (`agent.a2a`, `agent.mcp`, `agent.x402_endpoint`, `policy.*`, `agent.operated_accounts`), resolver clients currently have to fetch a dozen text keys individually instead of reading one standardized manifest.
+- **Comment / Suggestion:** Shipping an official TypeScript onboarding helper for ENSv2 testnet commit/register plus an ENSIP standard schema for AI agents (`a2a`, `mcp`, `x402`, `policy`) would make agent-to-agent discovery plug-and-play across teams.
+
+#### Why ENSv2 Matters Long-Term (Post-Hackathon Plan)
+1. **Subnames per Strategy Vault:** Issue human-readable ENSv2 subnames (`stable-guard.sentinelyield.eth`, `high-yield.sentinelyield.eth`) so each strategy has its own on-chain risk rules and audit links.
+2. **Governance-Controlled Policy Upgrades:** Delegate ownership of `sentinelyield.eth` to a multi-sig or DAO so community votes directly update `policy.max_tvl_drop_pct` and `policy.window_sec` across every running guardian node without shipping new server code.
+3. **Agent Reputation & Discovery Directory:** Let external AI agents discover, verify payment accounts, check HCS audit registries, and pay SentinelYield using nothing except `sentinelyield.eth`.
 
 ---
 
