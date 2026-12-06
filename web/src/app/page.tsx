@@ -64,20 +64,6 @@ async function waitForEvmReceipt(eth: Eip1193Provider, txHash: string): Promise<
 
 const AGENT_URL = process.env.NEXT_PUBLIC_AGENT_API_URL || "http://localhost:4020";
 
-function getQuickAmounts(symbol?: string): string[] {
-  const s = (symbol || "").toUpperCase();
-  if (s === "WETH" || s === "ETH") return ["0.002", "0.005", "0.01", "0.02"];
-  if (s === "WBTC") return ["0.01", "0.05", "0.1", "0.25"];
-  return ["100", "250", "500", "1000"];
-}
-
-function getDefaultAmount(symbol?: string): string {
-  const s = (symbol || "").toUpperCase();
-  if (s === "WETH" || s === "ETH") return "0.005";
-  if (s === "WBTC") return "0.05";
-  return "250";
-}
-
 function formatSafetyLabel(pool: LivePool): string {
   if (pool.blacklisted) return "Paused (Cooldown)";
   const guardKey = pool.triggeredGuards?.[0] as TriggeredGuardId | undefined;
@@ -139,9 +125,8 @@ export default function SentinelYieldConsole() {
   );
   const [hederaBalance, setHederaBalance] = useState<string | null>(null);
   const [connectedWallet, setConnectedWallet] = useState<string | null>(null);
-  const [sepoliaAccount, setSepoliaAccount] = useState<string>(
-    process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT || ""
-  );
+  const [sepoliaAccount, setSepoliaAccount] = useState<string>("");
+  const [agentSepoliaAccount, setAgentSepoliaAccount] = useState<string>("");
   const [sepoliaBalance, setSepoliaBalance] = useState<string | null>(null);
   const [bloxchainAccount, setBloxchainAccount] = useState<string>(
     process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT || ""
@@ -155,7 +140,7 @@ export default function SentinelYieldConsole() {
   const [healthFilter, setHealthFilter] = useState<"ALL" | "SAFE" | "CRITICAL">("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  const [stakeAmount, setStakeAmount] = useState<string>("250");
+  const [stakeAmount, setStakeAmount] = useState<string>("");
   const [selectedTokenSymbol, setSelectedTokenSymbol] = useState<string | null>(null);
   const [splitPreview, setSplitPreview] = useState<{
     symbol: string;
@@ -242,13 +227,10 @@ export default function SentinelYieldConsole() {
     if (discovery?.agentHederaHbarBalance !== undefined) {
       setHederaBalance(discovery.agentHederaHbarBalance);
     }
-    if (!connectedWalletRef.current) {
-      const resolvedSepoliaAddr = discovery?.callerAddress || discovery?.agentSepoliaAddress;
-      if (resolvedSepoliaAddr) setSepoliaAccount(resolvedSepoliaAddr);
-      if (discovery?.agentSepoliaEthBalance !== undefined) {
-        setSepoliaBalance(discovery.agentSepoliaEthBalance);
-      }
-    } else {
+    if (discovery?.agentSepoliaAddress) {
+      setAgentSepoliaAccount(discovery.agentSepoliaAddress);
+    }
+    if (connectedWalletRef.current) {
       setSepoliaAccount(connectedWalletRef.current);
     }
     if (discovery?.discoveredAtMs) setLastUpdatedMs(discovery.discoveredAtMs);
@@ -327,11 +309,11 @@ export default function SentinelYieldConsole() {
     }
   }, []);
 
-  const activeCaller = connectedWallet || (sepoliaAccount ? sepoliaAccount : "");
+  const activeCaller = connectedWallet || "";
 
   const syncLivePools = useCallback(
     async (forceAgentScan = false, callerOverride?: string) => {
-      const targetCaller = callerOverride ?? activeCaller;
+      const targetCaller = callerOverride !== undefined ? callerOverride : activeCaller;
       const callerQuery = targetCaller ? `&caller=${encodeURIComponent(targetCaller)}` : "";
       const liveQuery = targetCaller ? `?caller=${encodeURIComponent(targetCaller)}` : "";
 
@@ -367,11 +349,12 @@ export default function SentinelYieldConsole() {
         const data = await res.json();
         if (data.hederaAccount) setHederaAccount(data.hederaAccount);
         setHederaBalance(data.hederaHbarBalance ?? null);
-        if (!connectedWalletRef.current) {
-          if (data.sepoliaAccount) setSepoliaAccount(data.sepoliaAccount);
-          setSepoliaBalance(data.sepoliaEthBalance ?? null);
-        } else {
+        if (data.agentSepoliaAccount) setAgentSepoliaAccount(data.agentSepoliaAccount);
+        if (connectedWalletRef.current) {
           setSepoliaAccount(connectedWalletRef.current);
+          if (data.sepoliaEthBalance !== undefined && data.sepoliaEthBalance !== null) {
+            setSepoliaBalance(data.sepoliaEthBalance);
+          }
         }
         if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
         if (data.discoveredAtMs) setLastUpdatedMs(data.discoveredAtMs);
@@ -412,9 +395,7 @@ export default function SentinelYieldConsole() {
       if (data.governedAccount) setBloxchainAccount(String(data.governedAccount));
       if (data.autopilotVaultAddress) setAutopilotVaultAddress(String(data.autopilotVaultAddress));
       if (data.hederaAccountId) setHederaAccount(String(data.hederaAccountId));
-      if (!connectedWalletRef.current && (data.activeCallerAddress || data.sepoliaAddress)) {
-        setSepoliaAccount(String(data.activeCallerAddress || data.sepoliaAddress));
-      }
+      if (data.sepoliaAddress) setAgentSepoliaAccount(String(data.sepoliaAddress));
     } catch {
       // Agent offline on hosted demo
     }
@@ -425,6 +406,10 @@ export default function SentinelYieldConsole() {
       connectedWalletRef.current = account;
       setConnectedWallet(account);
       if (!account) {
+        setSepoliaAccount("");
+        setSepoliaBalance(null);
+        setStakeAmount("");
+        setSplitPreview(null);
         await fetchHealth();
         await syncLivePools(false, "");
         return;
@@ -788,15 +773,18 @@ export default function SentinelYieldConsole() {
               : half.toFixed(4)
         );
       } else {
-        setStakeAmount(getDefaultAmount(sym));
+        setStakeAmount("");
       }
       prevInvestSymbolRef.current = sym;
     }
   }, [activeAutopilotToken]);
 
   const stakedPools = useMemo(
-    () => pools.filter((p) => p.userStaked > 0 || (p.autopilotStandby ?? 0) > 0),
-    [pools]
+    () =>
+      connectedWallet
+        ? pools.filter((p) => p.userStaked > 0 || (p.autopilotStandby ?? 0) > 0)
+        : [],
+    [pools, connectedWallet]
   );
 
   const investedByToken = useMemo(() => {
@@ -1443,9 +1431,8 @@ export default function SentinelYieldConsole() {
       setEnsResult(data);
       if (data.records?.bloxchainAccount) setBloxchainAccount(data.records.bloxchainAccount);
       if (data.records?.hederaAccount) setHederaAccount(data.records.hederaAccount);
-      if (!connectedWallet && data.resolvedAddress) {
-        setSepoliaAccount(data.resolvedAddress);
-        void syncLivePools(true, data.resolvedAddress);
+      if (data.resolvedAddress) {
+        setAgentSepoliaAccount(data.resolvedAddress);
       }
     } finally {
       setEnsLoading(false);
@@ -1468,8 +1455,8 @@ export default function SentinelYieldConsole() {
         connectedWallet={connectedWallet}
         onConnectWallet={() => void connectBrowserWallet()}
         onDisconnectWallet={() => void disconnectBrowserWallet()}
-        sepoliaAccount={sepoliaAccount}
-        sepoliaBalance={sepoliaBalance}
+        sepoliaAccount={connectedWallet ? sepoliaAccount : ""}
+        sepoliaBalance={connectedWallet ? sepoliaBalance : null}
         hederaAccount={hederaAccount}
         hederaBalance={hederaBalance}
         agentOnline={agentOnline}
@@ -1612,32 +1599,53 @@ export default function SentinelYieldConsole() {
                       </div>
 
                       {connectedWallet ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleAutopilotInvest(
-                              bestStakeablePool.symbol,
-                              Number(
-                                activeAutopilotToken?.symbol === bestStakeablePool.symbol && stakeAmount
-                                  ? stakeAmount
-                                  : getDefaultAmount(bestStakeablePool.symbol)
-                              )
-                            )
-                          }
-                          disabled={busyAction !== null}
-                          className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
-                        >
-                          <span>
-                            {busyAction?.startsWith("autopilot-invest-")
-                              ? "AI Deploying..."
-                              : `Let AI Invest ${
-                                  activeAutopilotToken?.symbol === bestStakeablePool.symbol && stakeAmount
-                                    ? stakeAmount
-                                    : getDefaultAmount(bestStakeablePool.symbol)
-                                } ${bestStakeablePool.symbol}`}
-                          </span>
-                          <ArrowRight className="w-4 h-4 cta-arrow" />
-                        </button>
+                        (() => {
+                          const heroTok =
+                            autopilotTokens.find(
+                              (t) =>
+                                t.symbol.toUpperCase() === bestStakeablePool.symbol.toUpperCase() ||
+                                (bestStakeablePool.symbol.toUpperCase() === "WETH" && t.symbol === "ETH")
+                            ) ?? null;
+                          const heroBal = heroTok?.walletBalance ?? 0;
+                          const heroDefaultNum =
+                            activeAutopilotToken?.symbol.toUpperCase() ===
+                              bestStakeablePool.symbol.toUpperCase() && Number(stakeAmount) > 0
+                              ? Number(stakeAmount)
+                              : heroBal > 0
+                                ? Number((heroBal * 0.5).toFixed(4))
+                                : 0;
+                          return heroDefaultNum > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleAutopilotInvest(bestStakeablePool.symbol, heroDefaultNum)
+                              }
+                              disabled={busyAction !== null}
+                              className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
+                            >
+                              <span>
+                                {busyAction?.startsWith("autopilot-invest-")
+                                  ? "AI Deploying..."
+                                  : `Let AI Invest ${heroDefaultNum} ${bestStakeablePool.symbol}`}
+                              </span>
+                              <ArrowRight className="w-4 h-4 cta-arrow" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleMintTestTokens(bestStakeablePool.symbol)}
+                              disabled={busyAction !== null || bestStakeablePool.symbol === "WETH"}
+                              className="group w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
+                            >
+                              <span>
+                                {bestStakeablePool.symbol === "WETH"
+                                  ? `No ${bestStakeablePool.symbol} in Wallet`
+                                  : `Get Free Sepolia ${bestStakeablePool.symbol}`}
+                              </span>
+                              <ArrowRight className="w-4 h-4 cta-arrow" />
+                            </button>
+                          );
+                        })()
                       ) : (
                         <button
                           type="button"
@@ -2096,11 +2104,14 @@ export default function SentinelYieldConsole() {
                       <div className="p-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-muted)] text-center space-y-2">
                         <ShieldCheck className="w-7 h-7 text-[var(--text)] mx-auto icon-lift" />
                         <div className="text-[15px] font-semibold text-[var(--text)]">
-                          Ready to protect your first deposit
+                          {connectedWallet
+                            ? "Ready to protect your first deposit"
+                            : "Connect MetaMask to see your AI-managed positions"}
                         </div>
                         <p className="text-[13px] text-[var(--muted)] max-w-sm mx-auto">
-                          Pick a token &amp; amount on the left. Once confirmed in MetaMask, your
-                          funds appear here with 24/7 AI protection and 1-click withdrawal.
+                          {connectedWallet
+                            ? "Pick a token & amount on the left. Once confirmed in MetaMask, your funds appear here with 24/7 AI protection and 1-click withdrawal."
+                            : "No wallet is connected yet. Connect MetaMask to load your live on-chain deposits, AI pool splits, and 1-click withdrawals."}
                         </p>
                       </div>
                       <div className="grid grid-cols-3 gap-2.5 text-center text-[12px] tabular-nums">
@@ -2503,7 +2514,7 @@ export default function SentinelYieldConsole() {
             connectedWallet={connectedWallet}
             autopilotVaultAddress={autopilotVaultAddress}
             bloxchainAccount={bloxchainAccount}
-            sepoliaAccount={sepoliaAccount}
+            sepoliaAccount={connectedWallet || agentSepoliaAccount}
             hederaAccount={hederaAccount}
             pools={pools}
             scanCount={scanCount}
@@ -2542,14 +2553,14 @@ export default function SentinelYieldConsole() {
                 Autopilot VaultV2
               </a>
             )}
-            {sepoliaAccount && (
+            {(connectedWallet || agentSepoliaAccount) && (
               <a
-                href={`https://sepolia.etherscan.io/address/${sepoliaAccount}`}
+                href={`https://sepolia.etherscan.io/address/${connectedWallet || agentSepoliaAccount}`}
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-[var(--text)] transition-colors"
               >
-                Sepolia Wallet
+                {connectedWallet ? "Your Sepolia Wallet" : "Agent Sepolia Signer"}
               </a>
             )}
             {hederaAccount && (

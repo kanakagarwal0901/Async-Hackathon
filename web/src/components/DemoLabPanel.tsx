@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -145,9 +145,9 @@ export function DemoLabPanel({
   const [exploitReport, setExploitReport] = useState<ExploitRescueReport | null>(null);
   const [guardReport, setGuardReport] = useState<GuardVerifyReport | null>(null);
 
-  // Split tester state
-  const [splitSymbol, setSplitSymbol] = useState<string>("mUSDC");
-  const [splitAmount, setSplitAmount] = useState<string>("400000");
+  // Split tester state — initialized dynamically from live on-chain pools & TVLs
+  const [splitSymbol, setSplitSymbol] = useState<string>("");
+  const [splitAmount, setSplitAmount] = useState<string>("");
   const [splitResult, setSplitResult] = useState<{
     symbol: string;
     totalAmount: number;
@@ -307,8 +307,14 @@ export function DemoLabPanel({
       updateStep("scan", "PASS", `Scanned live vaults across ${uniqueProtocols.join(", ") || "networks"}`);
 
       updateStep("split", "RUNNING");
-      await runSplitPreview("mUSDC", "400000");
-      updateStep("split", "PASS", "Calculated optimal multi-pool split on live Pool A & Pool B TVL");
+      const splitTargetSym = splitSymbol || tokenOptions[0] || "";
+      const splitTargetAmt = splitAmount || "0";
+      if (!splitTargetSym || Number(splitTargetAmt) <= 0) {
+        updateStep("split", "FAIL", "Wait for live pool discovery to populate token liquidity");
+      } else {
+        await runSplitPreview(splitTargetSym, splitTargetAmt);
+        updateStep("split", "PASS", `Calculated optimal ${splitTargetSym} split from live pool TVLs`);
+      }
 
       updateStep("guards", "RUNNING");
       await runVerifyGuards();
@@ -342,6 +348,40 @@ export function DemoLabPanel({
   if (tokenOptions.includes("WETH") && !tokenOptions.includes("ETH")) {
     tokenOptions.unshift("ETH");
   }
+
+  // Derive default token (prefer a token that has >=2 live safe pools so split shows clearly) & TVL-scaled amount
+  useEffect(() => {
+    if (tokenOptions.length === 0) return;
+    if (!splitSymbol || !tokenOptions.includes(splitSymbol)) {
+      const symCounts = new Map<string, number>();
+      for (const p of safePools) {
+        const s = p.symbol.toUpperCase();
+        symCounts.set(s, (symCounts.get(s) ?? 0) + 1);
+      }
+      const multiPoolSym = tokenOptions.find((sym) => (symCounts.get(sym) ?? 0) >= 2);
+      setSplitSymbol(multiPoolSym ?? tokenOptions[0]);
+    }
+  }, [pools, safePools, splitSymbol, tokenOptions]);
+
+  const activeSplitPools = pools.filter((p) => {
+    const target = splitSymbol.toUpperCase() === "ETH" ? "WETH" : splitSymbol.toUpperCase();
+    return p.chain === "sepolia" && p.symbol.toUpperCase() === target && p.availableLiquidity > 0;
+  });
+  const totalLivePoolLiquidity = activeSplitPools.reduce((acc, p) => acc + p.availableLiquidity, 0);
+  const smallPresetAmount =
+    totalLivePoolLiquidity > 0
+      ? Number((totalLivePoolLiquidity * 0.05).toPrecision(2)).toString()
+      : "";
+  const splitPresetAmount =
+    totalLivePoolLiquidity > 0
+      ? Number((totalLivePoolLiquidity * 0.75).toPrecision(2)).toString()
+      : "";
+
+  useEffect(() => {
+    if (!splitAmount && splitPresetAmount) {
+      setSplitAmount(splitPresetAmount);
+    }
+  }, [splitAmount, splitPresetAmount]);
 
   return (
     <div className="space-y-6 anim-tab">
@@ -594,14 +634,14 @@ export function DemoLabPanel({
                   Multi-Pool Profit-Maximizing Split Engine
                 </h2>
               </div>
-              {connectedWallet && (
+              {connectedWallet && splitSymbol && splitSymbol !== "ETH" && (
                 <button
                   type="button"
-                  onClick={() => void onMintTestTokens(splitSymbol === "ETH" ? "mUSDC" : splitSymbol)}
+                  onClick={() => void onMintTestTokens(splitSymbol)}
                   disabled={busyAction !== null}
                   className="text-[12px] font-medium text-[var(--text)] underline underline-offset-4 disabled:opacity-45"
                 >
-                  Faucet {splitSymbol === "ETH" ? "mUSDC" : splitSymbol}
+                  Faucet {splitSymbol}
                 </button>
               )}
             </div>
@@ -613,44 +653,52 @@ export function DemoLabPanel({
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={splitSymbol}
-                onChange={(e) => setSplitSymbol(e.target.value)}
+                onChange={(e) => {
+                  setSplitSymbol(e.target.value);
+                  setSplitAmount("");
+                }}
                 aria-label="Select demo token"
                 className="h-9 rounded-full bg-[var(--surface-muted)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)]"
               >
-                {(tokenOptions.length > 0 ? tokenOptions : ["mUSDC", "EURS", "ETH"]).map((sym) => (
-                  <option key={sym} value={sym}>
-                    {sym}
-                  </option>
-                ))}
+                {tokenOptions.length === 0 ? (
+                  <option value="">Loading live tokens...</option>
+                ) : (
+                  tokenOptions.map((sym) => (
+                    <option key={sym} value={sym}>
+                      {sym}
+                    </option>
+                  ))
+                )}
               </select>
               <input
                 type="number"
                 value={splitAmount}
                 onChange={(e) => setSplitAmount(e.target.value)}
+                placeholder={splitPresetAmount || "Amount"}
                 aria-label="Demo investment amount"
                 className="w-32 h-9 rounded-full bg-[var(--surface-muted)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)] tabular-nums"
               />
-              {splitSymbol === "mUSDC" && (
+              {smallPresetAmount && splitPresetAmount && (
                 <>
                   <button
                     type="button"
                     onClick={() => {
-                      setSplitAmount("25000");
-                      void runSplitPreview("mUSDC", "25000");
+                      setSplitAmount(smallPresetAmount);
+                      void runSplitPreview(splitSymbol, smallPresetAmount);
                     }}
-                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px]"
+                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] tabular-nums"
                   >
-                    25k
+                    5% TVL ({smallPresetAmount})
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setSplitAmount("400000");
-                      void runSplitPreview("mUSDC", "400000");
+                      setSplitAmount(splitPresetAmount);
+                      void runSplitPreview(splitSymbol, splitPresetAmount);
                     }}
-                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px]"
+                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] tabular-nums"
                   >
-                    400k (Triggers Split)
+                    75% TVL (Triggers Split)
                   </button>
                 </>
               )}

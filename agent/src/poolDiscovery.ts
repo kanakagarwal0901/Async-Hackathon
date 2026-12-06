@@ -552,7 +552,10 @@ export async function discoverAllOnChainPools(
   const sepoliaRpcUrl =
     process.env.SEPOLIA_RPC_URL?.trim() || "https://ethereum-sepolia-rpc.publicnode.com";
   const agentSepoliaAddress = getAgentSepoliaAddress();
-  const activeWallet = callerAddress || agentSepoliaAddress;
+  // Keep user-connected callerAddress strictly separate from the backend operator wallet.
+  // When no MetaMask wallet is connected (callerAddress is null/undefined), user balances
+  // and userStaked positions must be 0 rather than leaking the agent deployer's holdings.
+  const targetCaller = callerAddress ?? null;
   const agentHederaAccountId = process.env.HEDERA_ACCOUNT_ID?.trim() || null;
 
   const sepoliaClient = createPublicClient({
@@ -561,11 +564,11 @@ export async function discoverAllOnChainPools(
   });
 
   const [aaveRes, compRes, bonzoRes, guardedRes, ethBalRes, hbarBalRes] = await Promise.allSettled([
-    discoverAaveV3Sepolia(sepoliaRpcUrl, activeWallet),
-    discoverCompoundV3Sepolia(sepoliaRpcUrl, activeWallet),
+    discoverAaveV3Sepolia(sepoliaRpcUrl, targetCaller),
+    discoverCompoundV3Sepolia(sepoliaRpcUrl, targetCaller),
     discoverBonzoHederaTestnet(),
-    discoverGuardedYieldPoolsSepolia(sepoliaRpcUrl, activeWallet),
-    activeWallet ? sepoliaClient.getBalance({ address: activeWallet }) : Promise.resolve(null),
+    discoverGuardedYieldPoolsSepolia(sepoliaRpcUrl, targetCaller),
+    agentSepoliaAddress ? sepoliaClient.getBalance({ address: agentSepoliaAddress }) : Promise.resolve(null),
     agentHederaAccountId
       ? fetch(`https://testnet.mirrornode.hedera.com/api/v1/accounts/${agentHederaAccountId}`, {
           signal: AbortSignal.timeout(8000),
@@ -661,7 +664,7 @@ export async function discoverAllOnChainPools(
 
   return {
     discoveredAtMs: Date.now(),
-    callerAddress: activeWallet,
+    callerAddress: targetCaller,
     agentSepoliaAddress,
     agentSepoliaEthBalance,
     agentHederaAccountId,

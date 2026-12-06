@@ -113,11 +113,13 @@ export class PoolMonitorService {
     stakedPools: StakedPoolMonitorStatus[];
     autoExits: WithdrawExecutionResult[];
   }> {
-    if (callerAddress) {
+    if (callerAddress !== undefined) {
       this.activeCallerAddress = callerAddress;
-      this.trackedCallers.set(callerAddress.toLowerCase(), callerAddress);
+      if (callerAddress) {
+        this.trackedCallers.set(callerAddress.toLowerCase(), callerAddress);
+      }
     }
-    const targetCaller = callerAddress || this.activeCallerAddress;
+    const targetCaller = callerAddress !== undefined ? callerAddress : this.activeCallerAddress;
 
     if (
       this.inFlightScan &&

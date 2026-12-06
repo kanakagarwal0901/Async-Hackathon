@@ -138,12 +138,15 @@ export async function GET(req: NextRequest) {
     transport: http(sepoliaRpc, { timeout: 12_000 }),
   });
 
-  // Resolve identity dynamically from ENSv2 on Sepolia if caller or env values are omitted
+  // Resolve protocol identities dynamically from ENSv2, while keeping user stakes strictly
+  // scoped to explicit ?caller= (connected MetaMask) so agent balances never leak to visitors.
   let hederaAccount = process.env.NEXT_PUBLIC_HEDERA_ACCOUNT_ID?.trim() || null;
   let bloxchainAccount = process.env.NEXT_PUBLIC_BLOXCHAIN_ACCOUNT?.trim() || null;
-  let sepoliaAccount: `0x${string}` | null = isAddress(callerParam)
+  const sepoliaAccount: `0x${string}` | null = isAddress(callerParam)
     ? (callerParam as `0x${string}`)
-    : process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT && isAddress(process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT)
+    : null;
+  let agentSepoliaAccount: `0x${string}` | null =
+    process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT && isAddress(process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT)
       ? (process.env.NEXT_PUBLIC_SEPOLIA_ACCOUNT as `0x${string}`)
       : null;
 
@@ -151,11 +154,11 @@ export async function GET(req: NextRequest) {
     req.nextUrl.searchParams.get("ens")?.trim() ||
     process.env.NEXT_PUBLIC_AGENT_ENS_NAME?.trim() ||
     "";
-  if (ensName && (!sepoliaAccount || !hederaAccount || !bloxchainAccount)) {
+  if (ensName && (!agentSepoliaAccount || !hederaAccount || !bloxchainAccount)) {
     try {
       const normalized = normalize(ensName);
       const [ensAddr, ensHedera, ensBloxchain] = await Promise.all([
-        !sepoliaAccount
+        !agentSepoliaAccount
           ? sepoliaClient
               .getEnsAddress({ name: normalized, universalResolverAddress: ENSV2_UNIVERSAL_RESOLVER })
               .catch(() => null)
@@ -179,7 +182,7 @@ export async function GET(req: NextRequest) {
               .catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (!sepoliaAccount && ensAddr) sepoliaAccount = ensAddr;
+      if (!agentSepoliaAccount && ensAddr) agentSepoliaAccount = ensAddr;
       if (!hederaAccount && ensHedera) hederaAccount = ensHedera;
       if (!bloxchainAccount && ensBloxchain) bloxchainAccount = ensBloxchain;
     } catch {
@@ -532,6 +535,7 @@ export async function GET(req: NextRequest) {
     hederaAccount,
     hederaHbarBalance,
     sepoliaAccount,
+    agentSepoliaAccount,
     sepoliaEthBalance,
     bloxchainAccount,
     pools: discoveredPools,

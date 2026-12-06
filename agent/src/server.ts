@@ -78,10 +78,11 @@ app.get("/api/pools/discover", async (req, res) => {
   try {
     const caller = parseCallerAddress(req.query.caller);
     const currentState = monitor.getSnapshotState();
-    const callerChanged =
-      caller && currentState.discovery.callerAddress?.toLowerCase() !== caller.toLowerCase();
+    const callerChanged = caller
+      ? currentState.discovery.callerAddress?.toLowerCase() !== caller.toLowerCase()
+      : currentState.discovery.callerAddress !== null;
     const forceFresh =
-      req.query.fresh === "1" || currentState.discovery.pools.length === 0 || Boolean(callerChanged);
+      req.query.fresh === "1" || currentState.discovery.pools.length === 0 || callerChanged;
     const state = forceFresh
       ? await monitor.scanNow(
           caller ? `Live discovery for caller ${caller.slice(0, 6)}...${caller.slice(-4)}` : "Live on-chain pool discovery",
@@ -478,9 +479,10 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     const mode = req.body?.mode === "TIER1_50" ? "TIER1_50" : "TIER3_100";
     const drainBps = mode === "TIER1_50" ? 2000 : 6000;
     const caller = parseCallerAddress(req.body?.callerAddress);
+    const demoTargetAddress = caller ?? getAgentSepoliaAddress();
     const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
 
-    let state = await monitor.scanNow("Demo pre-check scan", caller);
+    let state = await monitor.scanNow("Demo pre-check scan", demoTargetAddress);
     let targetPool = requestedPoolId
       ? state.discovery.pools.find((p) => p.poolId === requestedPoolId)
       : state.discovery.pools.find((p) => p.poolId.startsWith("guarded-sepolia-b")) ||
@@ -494,7 +496,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     // If pool was blacklisted from an earlier demo run & still has liquid cash, reset its telemetry for fresh test
     if (detector.isBlacklisted(targetPool.poolId) && targetPool.availableLiquidity > 100) {
       detector.resetPoolTelemetry(targetPool.poolId);
-      state = await monitor.scanNow("Reset demo telemetry baseline", caller);
+      state = await monitor.scanNow("Reset demo telemetry baseline", demoTargetAddress);
       targetPool = state.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
     }
 
@@ -508,7 +510,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     }
 
     // Capture healthy pre-exploit baseline
-    const baselineScan = await monitor.scanNow("Demo healthy baseline snapshot", caller);
+    const baselineScan = await monitor.scanNow("Demo healthy baseline snapshot", demoTargetAddress);
     const baselinePool =
       baselineScan.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
 
@@ -518,8 +520,12 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     // 2. Run real-time anomaly scan -> detector triggers -> agent ACTUALLY rescues on-chain!
     const postScan = await monitor.scanNow(
       `Live Abnormality Detected (${mode === "TIER1_50" ? "-20% Fast Velocity" : "-60% Catastrophe Drain"})`,
-      caller
+      demoTargetAddress
     );
+    // Keep anonymous monitor state clean if no MetaMask caller was connected
+    const clientState = caller
+      ? postScan
+      : await monitor.scanNow("Post-demo public pool refresh", null);
 
     const postEval = postScan.evaluations.find((e) => e.poolId === baselinePool.poolId);
     res.json({
@@ -536,7 +542,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
       drainedAmount: drain.drainedAmount,
       evaluation: postEval,
       autoExits: postScan.autoExits,
-      state: postScan,
+      state: clientState,
     });
   } catch (err) {
     res.status(500).json({
@@ -551,10 +557,11 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
 app.post("/api/demo/restore-pool", async (req, res) => {
   try {
     const caller = parseCallerAddress(req.body?.callerAddress);
+    const demoTargetAddress = caller ?? getAgentSepoliaAddress();
     const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
     const restoreAmount = Number(req.body?.restoreAmount);
 
-    const pre = await monitor.scanNow("Lookup demo pool for restore", caller);
+    const pre = await monitor.scanNow("Lookup demo pool for restore", demoTargetAddress);
     const targetPool = requestedPoolId
       ? pre.discovery.pools.find((p) => p.poolId === requestedPoolId)
       : pre.discovery.pools.find((p) => p.poolId.startsWith("guarded-sepolia-b")) ||
@@ -802,7 +809,9 @@ app.post("/api/stake/auto", async (req, res) => {
       return;
     }
 
-    const state = await monitor.scanNow("Pre-stake live pool discovery & risk check");
+    const caller = parseCallerAddress(req.body?.callerAddress);
+    const stakeTarget = caller ?? getAgentSepoliaAddress();
+    const state = await monitor.scanNow("Pre-stake live pool discovery & risk check", stakeTarget);
     const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
 
     let targetPool = state.bestStakeablePool.snapshot;
@@ -860,7 +869,7 @@ app.post("/api/stake/auto", async (req, res) => {
       hcsHashscanUrl: audit.hashscanUrl,
     });
 
-    const refreshedState = await monitor.scanNow("Post-stake live balance & monitor confirmation");
+    const refreshedState = await monitor.scanNow("Post-stake live balance & monitor confirmation", caller);
 
     res.json({
       stakeResult,
@@ -888,7 +897,8 @@ app.post("/api/stake/withdraw", async (req, res) => {
     }
 
     const caller = parseCallerAddress(req.body?.callerAddress);
-    const state = await monitor.scanNow("Pre-withdraw live staked position check", caller);
+    const withdrawTarget = caller ?? getAgentSepoliaAddress();
+    const state = await monitor.scanNow("Pre-withdraw live staked position check", withdrawTarget);
     const requestedPoolId = typeof req.body?.poolId === "string" ? req.body.poolId.trim() : "";
 
     const targets = requestedPoolId
@@ -934,7 +944,7 @@ app.post("/api/stake/withdraw", async (req, res) => {
       results.push({ ...wRes, audit });
     }
 
-    const refreshedState = await monitor.scanNow("Post-withdraw live balance verification");
+    const refreshedState = await monitor.scanNow("Post-withdraw live balance verification", caller);
     res.json({
       withdrawals: results,
       state: refreshedState,
