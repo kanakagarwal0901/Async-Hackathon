@@ -1,112 +1,94 @@
-# AI Tool Attribution, Human Involvement & Spec-Driven Log
+# How We Used AI in SentinelYield (AI Attribution)
 
-This document provides a complete, transparent record of how AI tools assisted team development on **SentinelYield** for **ETHGlobal Agentic Markets** (Classic "From Scratch" Track, Option B: Hedera, ENS, and ParticleCS Bloxchain), in strict accordance with the hackathon's **Attribution**, **Involvement**, and **Spec-Driven Development** rules.
+We built SentinelYield for **ETHGlobal Agentic Markets** (Classic "From Scratch" Track, Option B: Hedera, ENS, and ParticleCS Bloxchain).
 
----
-
-## 1. Hackathon Compliance Overview
-
-### A. Attribution
-AI coding and writing assistants (interactive IDE/CLI pair-programming assistants) were used strictly as engineering copilots during development. Every file, module, smart contract, test suite, and UI component created or assisted with AI is itemized explicitly in the **File-by-File Attribution Log** in Section 4 below, along with human vs. AI responsibilities. Zero third-party proprietary codebases were used; only public SDKs/libraries (`@bloxchain/contracts`, `@bloxchain/sdk`, `@hiero-ledger/sdk`, `@x402/core`, `@x402/hedera`, `@openzeppelin/contracts`, `viem`, `express`, `next`, `tailwindcss`, `lucide-react`) are imported.
-
-### B. Meaningful Human Involvement & Ownership
-AI tools assisted implementation velocity, never replacing human architectural judgment, financial risk design, verification, or live deployment ownership. Core contributions driven directly by the team include:
-- **Ideation & Track Architecture:** Selecting Option B (**Hedera** + **ENSv2** + **ParticleCS Bloxchain**) and designing SentinelYield's core thesis—combining multi-pool yield splitting (`yieldOptimizer` + `SentinelAutopilotVault` / `VaultV2`) with deterministic sliding-window exploit exit protection.
-- **Risk Policy & Economic Calibration:** Defining the 5-tier exploit-defense rules (`>=15%` 2m rapid velocity drop, `>=30%` sustained drain, `>=50%` catastrophe drop within 10 minutes, `>92%` utilization / `>35%` 5m cash-crunch block, and `>5%` Chainlink vs. vault oracle divergence — enforcing 100% rescue exits across triggered guards) and ensuring positive net P&L on Hedera `x402` settlements (`0.25 HBAR` revenue vs. operational data cost).
-- **On-Chain Provisioning & Verification:** Generating and funding Sepolia & Hedera Testnet accounts (`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`, Hedera `0.0.11073932`, `0.0.11750162`, HCS Topic `0.0.11750161`), configuring Bloxchain `BasicAccount` (`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`) allowed vs. rejected on-chain transactions, registering `sentinelyield.eth` on Sepolia ENSv2, deploying vault/pool contracts, running MetaMask signing tests, and verifying transaction hashes on Sepolia Etherscan and HashScan.
-- **Product, UX & Iterative Polish:** Directing every UI iteration—from simplifying complex DeFi terminology into beginner-friendly plain English, to enforcing an Apple-inspired frosted glass light/dark design system with minimal semantic green/red status accents, multi-pool split visibility, interactive Pool A/B crash simulation (`DemoLabPanel`), navbar balance cleanup, and MetaMask disconnect handling.
-- **Testing & Code Auditing:** Reviewing all diffs, running TypeScript (`tsc --noEmit`), Next.js production builds (`npm run build`), Hardhat tests (`npx hardhat test`), Node agent unit tests, headless browser light/dark UI checks, and recording human-voiced demo videos.
-
-### C. Spec-Driven Development & Planning Artifacts
-All specification files, compliance checklists, and architectural blueprints directing our workflow are committed in [`./specs/`](./specs/):
-- [`specs/00-hackathon-compliance.md`](./specs/00-hackathon-compliance.md) — Official Classic Track, Hedera (`x402`, P&L, HCS), ENSv2 (`UniversalResolverV2`), ParticleCS Bloxchain (`ALLOWED` vs. `REJECTED` proof gates), and demo video rules checklist.
-- [`specs/01-option-b-architecture.md`](./specs/01-option-b-architecture.md) — End-to-end multi-chain architecture diagram, ENSv2 policy resolution flow, Bloxchain guardrail execution model, 10-minute TVL drop detector specification, Hedera `x402` P&L ledger design, and phased build plan.
-
-To give judges full visibility into how the team directed AI tools across the build lifecycle (beyond the final generated code), Section 2 records the sequential prompts and human engineering directions used alongside [`./specs/`](./specs/).
+We used AI coding tools during development as a coding helper, not to build the project without us. This file explains clearly what our team did, what parts AI helped us write, and the specs and prompts we used to guide it.
 
 ---
 
-## 2. Spec-Driven Prompts & Direction History
+## 1. What Our Team Did vs. How AI Helped
 
-1. **Compliance & Architecture Spec Phase (`specs/00-*`, `specs/01-*`):**
-   - *Human Direction:* Established Option B partner hard gates, zero-hardcode policy (read targets dynamically via ENSv2 and on-chain registries), and phased smart contract + agent + Next.js plan before writing application code.
-2. **Core Smart Contracts & Protocol Scaffolding (`contracts/`):**
-   - *Human Prompt / Direction:* Implement `MockUSDC.sol`, `GuardedYieldPool.sol` (including `emergencyWithdraw()` and owner/treasury drain simulation hooks for live demos), and `SentinelEnsResolver.sol` compatible with Sepolia `UniversalResolverV2` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`), plus Hardhat setup scripts (`setup-bloxchain.mts`, `setup-ensv2.mts`) and `GuardedYieldPool.test.ts`.
-3. **Zero-Hardcode Live Discovery, 5-Tier Anomaly Engine & Real Hedera x402 (`8d94f7b`, `e4fc1a8`):**
-   - *Human Prompt / Direction:* Eliminate all hardcoded `.env` pool fallbacks and client-side simulated `x402` bypasses. Query Aave V3, Compound V3, and Bonzo Finance live at runtime, calibrate the 5-tier sliding-window `PoolAnomalyDetector`, hydrate historical HCS messages cleanly, and settle real `@x402/hedera` `ExactHederaScheme` micro-payments between payer and treasury.
-4. **One-Signature Autopilot Vaults & Multi-Pool Optimizer (`261a464` .. `ceaaedb`):**
-   - *Human Prompt / Direction:* Deploy `SentinelAutopilotVault.sol` and `SentinelAutopilotVaultV2.sol` on Sepolia with ERC-4626 / `GuardedYieldPool` integrations (`yieldOptimizer.ts`, `autopilotService.ts`) so users confirm once in MetaMask while the agent dynamically splits funds across safe pools and executes delegated emergency exits across Pool A / Pool B during crash demos.
-5. **Beginner-Friendly UX, Minimalist Apple Frosted Glass Light/Dark UI & Live Controls (`db5b7da` .. `da41857`):**
-   - *Human Prompts / Direction (chronological):*
-     - *"Simplify the frontend so someone with no crypto knowledge can use it, use plain everyday language, and align all frontend panels with backend features without changing any backend code."*
-     - *"Switch to a minimalist Apple-inspired black-and-white light and dark mode theme with frosted glass aesthetics, grey neutral tones, smooth transitions/animations, and keep green and red strictly minimal for success/safe and abort/danger states."*
-     - *"Add a Disconnect Wallet button on the navbar with clean state reset, remove ETH and HBAR values from the top navbar, and integrate the streamlined Live Demo crash simulator."*
+### Our Team's Work (Human Input and Decisions)
+- **Project idea and partner choice:** We came up with the idea for SentinelYield after seeing how slow manual withdrawals are when a lending pool starts crashing. We chose Option B (Hedera + ENSv2 + ParticleCS Bloxchain) so the app has real on-chain guardrails, verifiable identity, and paid safety checks.
+- **Safety rules and numbers:** We decided the 5 safety rules and thresholds ourselves (like pulling 100% of funds out if TVL drops fast by 15% in 2 minutes, 30% sustained drain, or 50% in 10 minutes, blocking pools over 92% full, and checking oracle price drift over 5%). We also set the Hedera x402 fee (`0.25 HBAR`) so the agent stays net profitable.
+- **Testnet setup and live transactions:** Our team set up the Sepolia and Hedera Testnet wallets (`0xFcAfd48adb2706a93519A5aA0b95b546B9fA1400`, Hedera `0.0.11073932`, `0.0.11750162`, HCS Topic `0.0.11750161`), registered `sentinelyield.eth` on Sepolia ENSv2, deployed the contracts and pools live, configured the Bloxchain `BasicAccount` (`0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11`) rules, tested allowed and blocked actions in MetaMask, and checked the transaction receipts on Etherscan and HashScan.
+- **UI direction and simplicity:** We asked for a simple design that people with no crypto background can understand. We guided every UI change, including plain words instead of DeFi jargon, the black-and-white frosted glass look with light and dark modes, minimal green/red colors only for safe/success and blocked/error states, the Pool A/B Live Demo flow, removing clutter from the navbar, and adding a working Disconnect Wallet button.
+- **Testing and code checks:** We ran `npx hardhat test`, the agent unit tests, `npx tsc --noEmit`, and `npm run build`, checked the pages live in the browser at `http://localhost:3000`, and recorded our own human-voiced demo video.
+
+### How AI Tools Assisted Us
+- We used AI coding assistants inside our editor and CLI to speed up repetitive setup code, Solidity syntax, TypeScript types, SDK glue code (`@bloxchain/sdk`, `@hiero-ledger/sdk`, `@x402/hedera`, `viem`), CSS styling, and unit test starters.
+- Every file AI helped write was checked, edited, compiled, and tested by us against real Sepolia and Hedera testnets. We did not use any private pre-written codebases, only standard public npm packages.
 
 ---
 
-## 3. Verification Workflow & Non-AI Assets
-- **Manual & Automated Checks Run by Team:**
-  - `contracts/`: `npx hardhat test` & `npx tsc --noEmit`
-  - `agent/`: `npm test` (unit tests in `anomalyDetector.test.ts`, `yieldOptimizer.test.ts`) & `npm run build`
-  - `web/`: `npx tsc --noEmit`, `npm run build`, automated accessibility/contrast/responsive checks, and live headless browser verification across Light and Dark themes (`http://localhost:3000`).
-- **Human-Authored Non-Code Assets:**
-  - Live Sepolia & Hedera testnet deployments, MetaMask testing, partner feedback submissions, and human-voiced demo walkthrough video.
+## 2. Spec-Driven Planning and Prompts Used
+
+Before coding, we wrote down our compliance rules and system architecture in the [`./specs/`](./specs/) folder so the AI followed our exact plan instead of guessing:
+- [`specs/00-hackathon-compliance.md`](./specs/00-hackathon-compliance.md): Lists every ETHGlobal rule and partner check (Hedera x402 + P&L + HCS, ENSv2 `UniversalResolverV2`, Bloxchain allowed vs. rejected actions, and demo video requirements).
+- [`specs/01-option-b-architecture.md`](./specs/01-option-b-architecture.md): Draws out our architecture between Sepolia, Hedera Testnet, the Node agent, and the Next.js web app.
+
+Here are the main steps and prompts we gave the AI as we built the project:
+1. **Contracts and Setup Scripts:** Asked the AI to help write `MockUSDC.sol`, `GuardedYieldPool.sol` (with `emergencyWithdraw()` and crash test hooks), `SentinelEnsResolver.sol`, and the deployment scripts (`setup-bloxchain.mts`, `setup-ensv2.mts`) matching our architecture spec.
+2. **Removing Hardcodes and Adding Real Discovery:** Directed the AI to remove all hardcoded fallback pool addresses and simulated `x402` bypasses, and instead query Aave V3, Compound V3, Bonzo Finance, and ENSv2 live at runtime while storing the 5-tier safety checks in `anomalyDetector.ts`.
+3. **One-Signature Autopilot Vaults (`SentinelAutopilotVault` and `VaultV2`):** Directed the AI to build and wire the vault contracts with `yieldOptimizer.ts` and `autopilotService.ts` so a user only confirms once in MetaMask and the agent splits and rescues funds across pools automatically.
+4. **Simple Frontend and Design:** Gave direct prompts to simplify the site for beginners, pull latest backend features without changing backend code, switch to a minimal black/white/grey frosted glass light and dark theme with smooth animations and minimal green/red for success and errors, add a Disconnect Wallet button, and remove ETH/HBAR numbers from the top navbar.
+5. **Attribution Review:** Asked to update `AI_ATTRIBUTION.md` in plain, clear language covering every file, our team's direct input, and our spec/prompt history.
 
 ---
 
-## 4. Complete File-by-File Attribution Log
+## 3. File-by-File Attribution
 
-### Specs & Documentation
-| File | Role | Human Contribution | AI Assistance |
-| :--- | :--- | :--- | :--- |
-| `specs/00-hackathon-compliance.md` | Track rules & partner gates | Defined hackathon deadline, Classic Track constraints & verification checklist | Formatted structured markdown checklist against prompt requirements |
-| `specs/01-option-b-architecture.md` | System specification | Designed multi-chain architecture, 50%/10m rescue rule & x402 flow | Drafted ASCII diagrams, sequence descriptions & phased sprint plan |
-| `README.md` | Setup guide & proof links | Verified live explorer hashes, Hedera/Sepolia IDs & run instructions | Structured setup commands, badges & architecture summary |
-| `AI_ATTRIBUTION.md` | AI transparency disclosure | Directed prompt log, rules audit & human involvement record | Compiled file-by-file inventory & formatting |
+### Specs and Docs
+| File | What It Does | Team Input vs. AI Help |
+| :--- | :--- | :--- |
+| `specs/00-hackathon-compliance.md` | Hackathon & partner checklist | Team set the rules and requirements; AI formatted the markdown list |
+| `specs/01-option-b-architecture.md` | Technical plan & diagram | Team designed the multi-chain architecture; AI wrote out the diagram and steps |
+| `README.md` | Setup instructions & explorer links | Team ran commands and pasted real Sepolia/Hedera tx links; AI helped format the doc |
+| `AI_ATTRIBUTION.md` | This AI disclosure file | Team specified what was human-made vs. AI-assisted and reviewed every line |
 
-### Smart Contracts, Deployment Scripts & Hardhat Tests (`/contracts`)
-| File | Role | Human Contribution | AI Assistance |
-| :--- | :--- | :--- | :--- |
-| `contracts/hardhat.config.ts`, `package.json`, `tsconfig.json`, `.env.example` | Build & network config | Configured Sepolia network targets & environment schema | Scaffolded standard Hardhat TypeScript configuration |
-| `contracts/contracts/MockUSDC.sol` | 6-decimal ERC-20 testnet asset | Defined minting & Treasury/faucet behavior for Sepolia testing | Scaffolded OpenZeppelin ERC-20 implementation |
-| `contracts/contracts/GuardedYieldPool.sol` | Share-based guarded lending pool | Designed share math, `emergencyWithdraw()`, delegated rescue & crash drain rules | Assisted Solidity syntax & NatSpec comments |
-| `contracts/contracts/SentinelAutopilotVault.sol` | Single-signature multi-pool vault V1 | Architected non-custodial vault deposit/rebalance/rescue permissions | Generated contract boilerplate & SafeERC20 wiring |
-| `contracts/contracts/SentinelAutopilotVaultV2.sol` | Multi-pool split vault V2 | Designed multi-pool allocation splits & ERC-20/Pool withdrawals | Assisted Solidity vault state machine & error types |
-| `contracts/contracts/SentinelEnsResolver.sol` | Sepolia ENSv2 text/address resolver | Specified ENSIP policy record keys & resolver authorization | Drafted EIP-137 / ENSIP-10 resolver interface methods |
-| `contracts/contracts/test/MockAutopilotTargets.sol` | Test mock pools for Hardhat | Defined unit test edge cases | Scaffolded mock ERC-20/Aave target stubs |
-| `contracts/scripts/deploy-pools.ts`, `deploy-upgraded-pools.ts`, `deploy-autopilot-vault.ts`, `deploy-autopilot-vault-v2.ts` | Live Sepolia deployment scripts | Executed live deployments & recorded verified addresses | Generated idempotent deployment/verification TypeScript scripts |
-| `contracts/scripts/setup-bloxchain.mts` | Bloxchain RBAC setup & proof | Configured whitelisted selectors, verified ALLOWED vs. REJECTED proofs | Integrated `@bloxchain/contracts` + `@bloxchain/sdk` calls |
-| `contracts/scripts/setup-ensv2.mts` | Sepolia ENSv2 registration | Funded `.eth` commit-reveal & verified `UniversalResolverV2` lookup | Assisted commit-reveal registration script |
-| `contracts/test/GuardedYieldPool.test.ts`, `SentinelAutopilotVault.test.ts`, `SentinelAutopilotVaultV2.test.ts` | Contract unit tests | Specified rescue/withdrawal test scenarios & edge assertions | Drafted Hardhat/Chai unit test cases |
+### Smart Contracts and Scripts (`/contracts`)
+| File | What It Does | Team Input vs. AI Help |
+| :--- | :--- | :--- |
+| `contracts/hardhat.config.ts`, `package.json`, `tsconfig.json`, `.env.example` | Hardhat project config | Team picked Sepolia settings and env keys; AI drafted the initial config files |
+| `contracts/contracts/MockUSDC.sol` | Testnet 6-decimal USDC token | Team added faucet/treasury mint needs; AI helped write the OpenZeppelin ERC-20 code |
+| `contracts/contracts/GuardedYieldPool.sol` | Lending pool with rescue & crash test hook | Team designed pool shares, rescue rules & demo drain hook; AI helped write Solidity |
+| `contracts/contracts/SentinelAutopilotVault.sol` | Autopilot vault V1 | Team planned single-sign vault deposit and rescue flow; AI helped write contract code |
+| `contracts/contracts/SentinelAutopilotVaultV2.sol` | Multi-pool split vault V2 | Team planned multi-pool allocation and withdraw support; AI helped write Solidity state logic |
+| `contracts/contracts/SentinelEnsResolver.sol` | ENSv2 resolver for agent policy | Team chose ENSIP record fields; AI helped write the resolver contract code |
+| `contracts/contracts/test/MockAutopilotTargets.sol` | Test mocks for Hardhat | Team defined test cases; AI generated mock contracts |
+| `contracts/scripts/deploy-pools.ts`, `deploy-upgraded-pools.ts`, `deploy-autopilot-vault.ts`, `deploy-autopilot-vault-v2.ts` | Sepolia deploy scripts | Team deployed live contracts and checked addresses; AI helped write deploy scripts |
+| `contracts/scripts/setup-bloxchain.mts` | Bloxchain permission setup & test | Team chose allowed/rejected targets and ran live checks; AI integrated `@bloxchain/sdk` |
+| `contracts/scripts/setup-ensv2.mts` | Sepolia ENSv2 registration | Team registered `sentinelyield.eth` on Sepolia; AI wrote the commit-reveal script steps |
+| `contracts/test/GuardedYieldPool.test.ts`, `SentinelAutopilotVault.test.ts`, `SentinelAutopilotVaultV2.test.ts` | Contract unit tests | Team picked scenarios to test and ran `hardhat test`; AI drafted test blocks |
 
-### Autonomous Agent Backend (`/agent`)
-| File | Role | Human Contribution | AI Assistance |
-| :--- | :--- | :--- | :--- |
-| `agent/package.json`, `tsconfig.json`, `.env.example` | Agent runtime configuration | Set ports, SDK dependencies & zero-pool-hardcode policy | Scaffolded TypeScript Node project config |
-| `agent/scripts/setup-hedera.ts` | Hedera HCS topic & account provisioning | Provisioned live Hedera Testnet IDs & counterparty accounts | Integrated `@hiero-ledger/sdk` account/topic setup |
-| `agent/src/anomalyDetector.ts` | 5-tier sliding-window risk engine | Designed Tiers 1–3 TVL drops, Guard 4 crunch & Guard 5 oracle bounds | Implemented sliding-window TypeScript logic & scoring |
-| `agent/src/yieldOptimizer.ts` | Multi-pool split optimizer | Designed risk-adjusted split allocation & cap logic | Assisted optimization algorithm & sorting helpers |
-| `agent/src/poolDiscovery.ts` | Live Aave/Compound/Bonzo/GuardedPool scanner | Directed dynamic on-chain discovery & zero-hardcode policy | Drafted `viem` multicall/ABIs for protocol registries |
-| `agent/src/realStaker.ts` | On-chain supply, withdraw & delegated rescue | Verified MetaMask EIP-1193 prep & rescue paths on Sepolia | Assisted calldata encoding & gas/allowance handling |
-| `agent/src/autopilotService.ts` | Autopilot orchestration & Treasury faucet | Directed 1-signature flow, rebalancing & Pool A/B crash demo endpoints | Implemented Express service methods & state transitions |
-| `agent/src/poolMonitor.ts` | 25s background exploit monitor | Tuned polling cadence, cooldown blacklisting & auto-exit triggers | Drafted interval loop & HCS critical alert dispatch |
-| `agent/src/ensService.ts` | Live ENSv2 text-record reader | Specified runtime policy sync from `UniversalResolverV2` | Implemented batched ENSIP resolution helpers |
-| `agent/src/hederaService.ts` | HCS audit logger & P&L ledger | Designed P&L accounting & Mirror Node hydration rules | Integrated `@hiero-ledger/sdk` & Mirror Node API client |
-| `agent/src/bloxchainExecutor.ts` | Bloxchain live guardrail runner | Defined ALLOWED/REJECTED proof demos on Sepolia | Integrated on-chain `GuardController` target inspection |
-| `agent/src/x402Hedera.ts` | Hedera `x402` server & auto-payer | Calibrated `0.25 HBAR` safety check fee & live settlement rule | Integrated `@x402/core` & `@x402/hedera` `ExactHederaScheme` |
-| `agent/src/server.ts` | Express API & HTTP 402 routes | Designed REST surface (`/api/health`, `/api/pools/*`, `/api/autopilot/*`, `/api/x402/*`) | Scaffolded Express route handlers & error responses |
-| `agent/test/anomalyDetector.test.ts`, `yieldOptimizer.test.ts` | Agent unit tests | Specified 5-tier threshold & split regression cases | Drafted `node:test` assertions |
+### Agent Service (`/agent`)
+| File | What It Does | Team Input vs. AI Help |
+| :--- | :--- | :--- |
+| `agent/package.json`, `tsconfig.json`, `.env.example` | Node/TypeScript agent config | Team set ports and env layout; AI set up the initial config files |
+| `agent/scripts/setup-hedera.ts` | Hedera HCS topic & account setup | Team created Hedera Testnet accounts & topic; AI wrote `@hiero-ledger/sdk` calls |
+| `agent/src/anomalyDetector.ts` | 5-tier exploit detection rules | Team chose all risk thresholds & 100% rescue logic; AI helped code sliding windows |
+| `agent/src/yieldOptimizer.ts` | Multi-pool split calculator | Team decided split strategy and safety caps; AI wrote TypeScript sorting/math helpers |
+| `agent/src/poolDiscovery.ts` | Live Aave, Compound, Bonzo & pool scanner | Team required zero hardcoded pools; AI wrote `viem` registry queries |
+| `agent/src/realStaker.ts` | On-chain supply, withdraw & emergency exit | Team tested MetaMask & delegated rescue flows on Sepolia; AI helped encode calldata |
+| `agent/src/autopilotService.ts` | Autopilot orchestration & test faucet | Team designed Pool A/B demo flow and Treasury faucet; AI drafted Express service handlers |
+| `agent/src/poolMonitor.ts` | Background monitor (25s loop) | Team tuned cooldowns and auto-exit behavior; AI wrote polling loop and HCS logging |
+| `agent/src/ensService.ts` | ENSv2 live record reader | Team specified policy syncing from `UniversalResolverV2`; AI wrote batched RPC calls |
+| `agent/src/hederaService.ts` | Hedera HCS logs & P&L ledger | Team set revenue vs. cost tracking rules; AI integrated `@hiero-ledger/sdk` & Mirror Node |
+| `agent/src/bloxchainExecutor.ts` | Bloxchain allowed/rejected live test | Team verified live guardrails on Etherscan; AI wrote `GuardController` tx runner |
+| `agent/src/x402Hedera.ts` | Hedera `x402` endpoint & auto-pay | Team set `0.25 HBAR` check pricing and live payer/treasury flow; AI wired `@x402/hedera` |
+| `agent/src/server.ts` | Express API routes | Team planned all API endpoints; AI helped write the Express routes and error handling |
+| `agent/test/anomalyDetector.test.ts`, `yieldOptimizer.test.ts` | Agent unit tests | Team verified test coverage with `npm test`; AI helped draft unit tests |
 
-### Next.js Frontend & Read APIs (`/web`)
-| File | Role | Human Contribution | AI Assistance |
-| :--- | :--- | :--- | :--- |
-| `web/src/app/api/ens/resolve/route.ts`, `web/src/app/api/network/live/route.ts` | Next.js read-only Sepolia/Hedera RPC routes | Enforced zero private keys & zero hardcoded pools | Implemented server-side `viem` & Mirror Node readers |
-| `web/src/types/sentinel.ts` | Shared frontend TypeScript models | Defined UI-facing policy, guard labels & pool types | Synced TypeScript interfaces with backend responses |
-| `web/src/app/globals.css`, `web/src/app/layout.tsx` | Apple frosted glass Light/Dark theme & pre-paint switcher | Directed black/white/grey palette, minimal semantic green/red, frosted glass surfaces & smooth animation feel | Authored CSS custom properties, `@keyframes`, `prefers-reduced-motion` rules & theme script |
-| `web/src/components/AppleNav.tsx` | Minimalist frosted navbar & wallet controls | Requested minimal tabs, Light/Dark switch, Disconnect button & removal of navbar ETH/HBAR clutter | Implemented responsive desktop/mobile navigation & controls |
-| `web/src/app/page.tsx` | Main operational dashboard | Directed beginner-friendly copy, 1-signature Autopilot UX, multi-pool split cards, disconnect state reset & zero backend edits | Built React state hooks, MetaMask EIP-1193 flows & responsive sections |
-| `web/src/components/TvlVelocityChart.tsx` | Featured live vaults preview | Specified plain-English safety tags & utilization bars | Built component markup & sort order |
-| `web/src/components/AppleProductTour.tsx` | Interactive "What If" crash simulator | Directed plain explanation of live protection rules | Built interactive slider & savings comparison cards |
-| `web/src/components/EnsGuardrailPanel.tsx` | 5-tier policy, Bloxchain lock & ENSv2 verifier | Specified judge-verifiable guardrail test & ENSv2 lookup UX | Built status cards, event feed & resolver form |
-| `web/src/components/HederaLedgerPanel.tsx` | Hedera `x402` P&L & HCS receipts panel | Specified P&L filters & HashScan topic link | Built filterable ledger & profit bar |
-| `web/src/components/DemoLabPanel.tsx` | 3-step Pool A/B crash simulator | Directed simplified live crash demo flow for judges | Built step-by-step interactive demo controller |
+### Web Dashboard (`/web`)
+| File | What It Does | Team Input vs. AI Help |
+| :--- | :--- | :--- |
+| `web/src/app/api/ens/resolve/route.ts`, `web/src/app/api/network/live/route.ts` | Next.js read-only RPC API routes | Team enforced zero private keys and live queries; AI wrote `viem` / Mirror Node handlers |
+| `web/src/types/sentinel.ts` | TypeScript interfaces for UI | Team defined shared pool/policy models; AI kept types in sync with agent JSON |
+| `web/src/app/globals.css`, `web/src/app/layout.tsx` | Frosted glass theme, Light/Dark mode & animations | Team chose Apple-inspired black/white/grey look and minimal green/red colors; AI wrote CSS tokens & theme script |
+| `web/src/components/AppleNav.tsx` | Top navbar, tabs, Disconnect & theme toggle | Team designed clean navbar controls (no ETH/HBAR clutter, working Disconnect); AI wrote component TSX |
+| `web/src/app/page.tsx` | Main web app (`Overview`, `All Vaults`, `Safety & Proofs`, `Live Demo`) | Team directed plain language, 1-click Autopilot UX, disconnect state reset & zero backend changes; AI wrote React views and MetaMask calls |
+| `web/src/components/TvlVelocityChart.tsx` | Live vaults summary list | Team requested clear utilization & safety badges; AI styled list rows |
+| `web/src/components/AppleProductTour.tsx` | Interactive "What If" drop simulator | Team asked for a simple crash simulator for beginners; AI coded slider logic |
+| `web/src/components/EnsGuardrailPanel.tsx` | 5-tier rules, Bloxchain & ENSv2 check panel | Team wanted easy 1-click proof verification for judges; AI built UI cards |
+| `web/src/components/HederaLedgerPanel.tsx` | Hedera P&L & HCS receipt log | Team asked for clear profit summary & HashScan links; AI built filterable table |
+| `web/src/components/DemoLabPanel.tsx` | 3-step Pool A/B crash simulator | Team directed the live Pool B crash & Pool A rescue demo steps; AI built interactive flow |
