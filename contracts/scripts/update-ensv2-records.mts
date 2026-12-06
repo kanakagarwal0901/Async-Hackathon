@@ -11,9 +11,14 @@ const RESOLVER_ABI = parseAbi([
   "function text(bytes32 node, string key) external view returns (string)",
 ]);
 
+const AGENT_BASE_URL = (process.env.AGENT_PUBLIC_URL?.trim() || "http://localhost:4020").replace(
+  /\/+$/,
+  ""
+);
+
 const DESIRED_RECORDS: Array<[string, string]> = [
-  ["agent.a2a", "http://localhost:4020/.well-known/agent.json"],
-  ["agent.mcp", "http://localhost:4020/api/mcp"],
+  ["agent.a2a", `${AGENT_BASE_URL}/.well-known/agent.json`],
+  ["agent.mcp", `${AGENT_BASE_URL}/api/mcp`],
   [
     "agent.registry",
     "hedera:testnet:hcs/0.0.11750161,eip155:11155111:0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11",
