@@ -36,11 +36,19 @@ contract GuardedYieldPool is ReentrancyGuard {
     );
     event YieldAccrued(uint256 yieldAdded, uint256 poolTvlAfter);
     event PoolDrainedSimulated(address indexed actor, uint256 drainedAmount, uint256 poolTvlAfter);
+    event SimulatedDebtCleared(address indexed actor, uint256 clearedAmount);
 
     error ZeroAmount();
+    error ZeroAddress();
+    error Unauthorized();
     error InsufficientShares();
     error InsufficientPoolLiquidity();
     error InvalidBps();
+
+    modifier onlyOwner() {
+        if (msg.sender != owner) revert Unauthorized();
+        _;
+    }
 
     constructor(address _asset, string memory _poolName, uint256 _apyBps) {
         asset = IERC20(_asset);
@@ -83,9 +91,25 @@ contract GuardedYieldPool is ReentrancyGuard {
     }
 
     /**
-     * @notice Deposit assets into the pool and receive proportional shares.
+     * @notice Deposit assets into the pool and credit shares to `msg.sender`.
      */
     function deposit(uint256 assets) external nonReentrant returns (uint256 shares) {
+        return _depositFor(msg.sender, assets, msg.sender);
+    }
+
+    /**
+     * @notice Deposit assets into the pool and credit shares to `receiver`.
+     */
+    function depositFor(uint256 assets, address receiver) external nonReentrant returns (uint256 shares) {
+        if (receiver == address(0)) revert ZeroAddress();
+        return _depositFor(msg.sender, assets, receiver);
+    }
+
+    function _depositFor(
+        address payer,
+        uint256 assets,
+        address receiver
+    ) internal returns (uint256 shares) {
         if (assets == 0) revert ZeroAmount();
 
         uint256 currentTotalAssets = totalAssets();
@@ -96,11 +120,11 @@ contract GuardedYieldPool is ReentrancyGuard {
         }
         if (shares == 0) revert ZeroAmount();
 
-        asset.safeTransferFrom(msg.sender, address(this), assets);
+        asset.safeTransferFrom(payer, address(this), assets);
         totalShares += shares;
-        sharesOf[msg.sender] += shares;
+        sharesOf[receiver] += shares;
 
-        emit Deposited(msg.sender, assets, shares, availableLiquidity());
+        emit Deposited(receiver, assets, shares, availableLiquidity());
     }
 
     /**
@@ -156,9 +180,11 @@ contract GuardedYieldPool is ReentrancyGuard {
     }
 
     /**
-     * @notice TESTNET DEMO ONLY: Simulates an active pool exploit / bank-run drain removing
-     *         `drainBps` (e.g., 6000 = 60%) of available liquidity so SentinelYield's
-     *         anomaly detector can detect the sudden drop and rescue remaining LP funds.
+     * @notice TESTNET DEMO ONLY: Simulates an active flash-borrow exploit / bank-run drain removing
+     *         `drainBps` (e.g., 6000 = 60%) of available liquidity to `sink` while recording the
+     *         unsettled borrow claim in `borrowedAssets`. This lets first-mover protection bots
+     *         rescue 100% of a protected user's deposited principal while remaining pool cash exists,
+     *         before passive LPs lose everything when liquidity hits zero.
      */
     function simulateExploitDrain(uint256 drainBps, address sink) external nonReentrant {
         if (drainBps == 0 || drainBps > 9500) revert InvalidBps();
@@ -168,7 +194,17 @@ contract GuardedYieldPool is ReentrancyGuard {
         uint256 drainAmount = (liquid * drainBps) / 10_000;
         if (drainAmount == 0) revert ZeroAmount();
 
+        borrowedAssets += drainAmount;
         asset.safeTransfer(sink, drainAmount);
         emit PoolDrainedSimulated(msg.sender, drainAmount, availableLiquidity());
+    }
+
+    /**
+     * @notice TESTNET DEMO ONLY: Resets simulated exploit `borrowedAssets` back to 0 for repeat demos.
+     */
+    function clearSimulatedDebt() external onlyOwner nonReentrant {
+        uint256 prev = borrowedAssets;
+        borrowedAssets = 0;
+        emit SimulatedDebtCleared(msg.sender, prev);
     }
 }

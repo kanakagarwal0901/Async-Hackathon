@@ -32,8 +32,8 @@ export const PROTOCOL_REGISTRIES = {
     wethGateway: "0x16197Ef10F26De77C9873d075f8774BdEc20A75d" as Address,
   },
   guardedPoolsSepolia: {
-    poolA: (process.env.YIELD_POOL_A_ADDRESS?.trim() || "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5") as Address,
-    poolB: (process.env.YIELD_POOL_B_ADDRESS?.trim() || "0xf80a4E31f8fc4819b7B1dAD84A9D5b6255836b95") as Address,
+    poolA: (process.env.YIELD_POOL_A_ADDRESS?.trim() || "0x20F7DDB8A690593459fBB43B340ACdEc031309fE") as Address,
+    poolB: (process.env.YIELD_POOL_B_ADDRESS?.trim() || "0x5De5A212c3198579cF45038DF1CF77348463117A") as Address,
   },
 } as const;
 

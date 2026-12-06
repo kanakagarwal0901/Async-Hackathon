@@ -569,6 +569,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
       baselineScan.discovery.pools.find((p) => p.poolId === targetPool!.poolId) ?? targetPool;
 
     // 1. Fire REAL on-chain exploit drain on Sepolia
+    const rescueWindowStartMs = Date.now();
     const drain = await staker.triggerDemoExploitDrain(baselinePool, drainBps);
 
     // 2. Run real-time anomaly scan -> detector triggers -> agent ACTUALLY rescues on-chain!
@@ -580,6 +581,35 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     const clientState = caller
       ? postScan
       : await monitor.scanNow("Post-demo public pool refresh", null);
+
+    // If a concurrent background watchdog tick rescued the crashed pool milliseconds before postScan,
+    // surface those real on-chain AUTO_EMERGENCY_EXIT events so the UI receipt always shows the rescue tx.
+    let reportedAutoExits = postScan.autoExits;
+    if (!reportedAutoExits.some((x) => x.withdrew)) {
+      const concurrentRescues = monitor.getSnapshotState().monitor.events.filter(
+        (ev) =>
+          ev.type === "AUTO_EMERGENCY_EXIT" &&
+          ev.poolId === baselinePool.poolId &&
+          ev.timestampMs >= rescueWindowStartMs &&
+          ev.txHash
+      );
+      if (concurrentRescues.length > 0) {
+        reportedAutoExits = concurrentRescues.map((ev) => {
+          const amtMatch = ev.message.match(/rescued\s+([0-9]+(?:\.[0-9]+)?)/i);
+          return {
+            onChain: true,
+            withdrew: true,
+            poolId: baselinePool.poolId,
+            poolName: baselinePool.poolName,
+            symbol: baselinePool.symbol ?? "mUSDC",
+            amountWithdrawn: amtMatch ? Number(amtMatch[1]) : activeBalance,
+            withdrawTxHash: ev.txHash as `0x${string}`,
+            etherscanUrl: ev.etherscanUrl,
+            detail: ev.message,
+          };
+        });
+      }
+    }
 
     const postEval = postScan.evaluations.find((e) => e.poolId === baselinePool.poolId);
     res.json({
@@ -596,7 +626,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
       liquidityAfter: drain.liquidityAfter,
       drainedAmount: drain.drainedAmount,
       evaluation: postEval,
-      autoExits: postScan.autoExits,
+      autoExits: reportedAutoExits,
       state: clientState,
     });
   } catch (err) {
@@ -629,10 +659,15 @@ app.post("/api/demo/restore-pool", async (req, res) => {
 
     let restoreTxHash: string | undefined;
     let restoreEtherscanUrl: string | undefined;
+    if (staker.isConfigured()) {
+      await staker.clearSimulatedDebt(targetPool);
+    }
     if (staker.isConfigured() && Number.isFinite(restoreAmount) && restoreAmount > 0) {
-      const stakeRes = await staker.stakeInPoolOnChain(targetPool, restoreAmount);
-      restoreTxHash = stakeRes.supplyTxHash;
-      restoreEtherscanUrl = stakeRes.etherscanUrl;
+      const restored = await staker.restoreDemoPoolLiquidity(targetPool, restoreAmount);
+      if (restored) {
+        restoreTxHash = restored.txHash;
+        restoreEtherscanUrl = restored.etherscanUrl;
+      }
     }
 
     detector.resetPoolTelemetry(targetPool.poolId);

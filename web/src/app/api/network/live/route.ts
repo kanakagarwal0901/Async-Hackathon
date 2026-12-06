@@ -448,8 +448,8 @@ export async function GET(req: NextRequest) {
     })(),
     (async () => {
       const poolAddrs = [
-        process.env.NEXT_PUBLIC_YIELD_POOL_A_ADDRESS?.trim() || "0xdB8858C44bBdc2a0a14C94A03fd417889C570fB5",
-        process.env.NEXT_PUBLIC_YIELD_POOL_B_ADDRESS?.trim() || "0xf80a4E31f8fc4819b7B1dAD84A9D5b6255836b95",
+        process.env.NEXT_PUBLIC_YIELD_POOL_A_ADDRESS?.trim() || "0x20F7DDB8A690593459fBB43B340ACdEc031309fE",
+        process.env.NEXT_PUBLIC_YIELD_POOL_B_ADDRESS?.trim() || "0x5De5A212c3198579cF45038DF1CF77348463117A",
       ].filter((a): a is `0x${string}` => isAddress(a));
       return Promise.all(
         poolAddrs.map(async (poolAddr, idx) => {
