@@ -1364,16 +1364,26 @@ export default function SentinelYieldConsole() {
       <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
         {actionBanner && (
           <div
-            className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 text-[13px] anim-rise ${
+            className={`flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 text-[13px] anim-tab ${
               actionBanner.tone === "error"
-                ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-transparent"
+                ? "bg-[var(--err-bg)] border-[var(--err-border)] text-[var(--text)]"
                 : actionBanner.tone === "success"
-                  ? "border-[var(--border-highlight)] bg-[var(--surface-elevated)] text-[var(--text)]"
+                  ? "bg-[var(--ok-bg)] border-[var(--ok-border)] text-[var(--text)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface)] text-[var(--text)]"
             }`}
           >
             <div>
-              <p className="font-semibold text-[14px]">{actionBanner.title}</p>
+              <p
+                className={`font-semibold text-[14px] ${
+                  actionBanner.tone === "error"
+                    ? "text-[var(--err-text)]"
+                    : actionBanner.tone === "success"
+                      ? "text-[var(--ok-text)]"
+                      : "text-[var(--text)]"
+                }`}
+              >
+                {actionBanner.title}
+              </p>
               <p className="mt-0.5 text-[13px] opacity-85">{actionBanner.detail}</p>
             </div>
             <div className="flex items-center gap-3 text-[13px] font-medium">
@@ -1401,15 +1411,15 @@ export default function SentinelYieldConsole() {
           </div>
         )}
 
-        {/* OVERVIEW TAB — Simple, Minimalist Apple + Cruzo Monochrome Experience */}
+        {/* OVERVIEW TAB — Frosted Apple Glass + Minimal Semantic Green/Red */}
         {activeTab === "overview" && (
-          <div className="space-y-6">
-            {/* Band 1: Apple Minimalist Monochrome Hero Showcase */}
+          <div className="space-y-6 anim-tab">
+            {/* Band 1: Apple Minimalist Frosted Glass Hero Showcase */}
             <section className="mono-card rounded-2xl p-6 sm:p-10 anim-rise">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-7 space-y-5">
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--muted)]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--text)] pulse-dot-mono" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok-dot)] pulse-dot-mono" />
                     <span>Autonomous Vault Protection</span>
                   </div>
 
@@ -1431,13 +1441,13 @@ export default function SentinelYieldConsole() {
                       <span className="text-[var(--muted)]">Vaults Checked Live</span>
                     </span>
                     <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
-                      <strong className="font-semibold">
+                      <strong className="font-semibold text-[var(--err-text)]">
                         {loadingPools && pools.length === 0 ? "..." : criticalPools.length}
                       </strong>{" "}
                       <span className="text-[var(--muted)]">Unsafe Vaults Skipped</span>
                     </span>
                     <span className="px-3.5 py-1.5 rounded-full mono-subcard text-[var(--text)]">
-                      <strong className="font-semibold">
+                      <strong className="font-semibold text-[var(--ok-text)]">
                         {policy ? `${policy.maxTvlDropPct}%` : "—"}
                       </strong>{" "}
                       <span className="text-[var(--muted)]">Auto-Rescue Rule</span>
@@ -1449,7 +1459,7 @@ export default function SentinelYieldConsole() {
                 <div className="lg:col-span-5 mono-subcard mono-card-interactive rounded-xl p-6 space-y-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[13px] text-[var(--muted)]">Best Safe Vault Right Now</span>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[11px] font-medium whitespace-nowrap shrink-0">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full status-ok-pill text-[11px] font-medium whitespace-nowrap shrink-0">
                       <CheckCircle2 className="w-3 h-3" />
                       Verified Safe
                     </span>
@@ -1696,7 +1706,11 @@ export default function SentinelYieldConsole() {
 
                       {/* Read-only AI Autopilot Plan Summary (No Manual Toggles) */}
                       <div className="flex items-start gap-2.5 rounded-xl mono-subcard px-3.5 py-2.5 text-[12px] text-[var(--muted)]">
-                        <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[var(--text)]" />
+                        <ShieldCheck
+                          className={`w-4 h-4 shrink-0 mt-0.5 ${
+                            activeAutopilotToken.bestSafePool ? "text-[var(--ok-text)]" : "text-[var(--text)]"
+                          }`}
+                        />
                         <span>
                           {activeAutopilotToken.bestSafePool ? (
                             <>
@@ -1741,13 +1755,15 @@ export default function SentinelYieldConsole() {
 
                 <div className="space-y-3">
                   {criticalPools.length > 0 && (
-                    <div className="flex items-start gap-2.5 rounded-xl mono-subcard p-3.5 text-[13px] text-[var(--muted)]">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--text)]" />
+                    <div className="flex items-start gap-2.5 rounded-xl status-err-pill p-3.5 text-[13px]">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--err-text)]" />
                       <span>
-                        <strong className="text-[var(--text)]">
+                        <strong className="text-[var(--err-text)]">
                           AI Guard Blocked {criticalPools.length} Risky Vaults:
                         </strong>{" "}
-                        Overloaded or unstable pools are bypassed automatically so your funds stay safe.
+                        <span className="text-[var(--muted)]">
+                          Overloaded or unstable pools are bypassed automatically so your funds stay safe.
+                        </span>
                       </span>
                     </div>
                   )}
@@ -1782,7 +1798,7 @@ export default function SentinelYieldConsole() {
                           type="button"
                           onClick={() => void handleAutopilotWithdraw("ALL")}
                           disabled={busyAction !== null}
-                          className="h-7 px-3 rounded-full border border-[var(--border-highlight)] text-[var(--text)] text-[12px] font-medium hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] transition-colors disabled:opacity-45"
+                          className="h-7 px-3 rounded-full status-err-pill text-[12px] font-medium hover:opacity-85 transition-opacity disabled:opacity-45"
                         >
                           {busyAction === "autopilot-withdraw-ALL" ? "Withdrawing..." : "Withdraw All"}
                         </button>
@@ -1790,7 +1806,7 @@ export default function SentinelYieldConsole() {
                       <span
                         className={`px-3 py-1 rounded-full text-[12px] font-medium ${
                           investedByToken.length > 0
-                            ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                            ? "status-ok-pill"
                             : "bg-[var(--surface-muted)] text-[var(--muted)] border border-[var(--border-subtle)]"
                         }`}
                       >
@@ -1816,7 +1832,7 @@ export default function SentinelYieldConsole() {
                             key={item.symbol}
                             className={`p-4 rounded-xl border space-y-3 transition-colors ${
                               isCrit
-                                ? "border-[var(--border-highlight)] bg-[var(--surface-elevated)]"
+                                ? "border-[var(--err-border)] bg-[var(--err-bg)]"
                                 : isWarn
                                   ? "border-dashed border-[var(--border-strong)] bg-[var(--surface-muted)]"
                                   : "border-[var(--border-subtle)] bg-[var(--surface-muted)]"
@@ -1831,10 +1847,10 @@ export default function SentinelYieldConsole() {
                                   <span
                                     className={`px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
                                       isCrit
-                                        ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                                        ? "status-err-pill"
                                         : isWarn
                                           ? "border border-dashed border-[var(--border-highlight)] text-[var(--text)]"
-                                          : "bg-[var(--surface)] border border-[var(--border-subtle)] text-[var(--text)]"
+                                          : "status-ok-pill"
                                     }`}
                                   >
                                     {item.standbyAmt > 0 && item.deployedAmt === 0 && item.directAmt === 0
@@ -1909,7 +1925,7 @@ export default function SentinelYieldConsole() {
                                 type="button"
                                 onClick={() => void handleAutopilotWithdraw(item.symbol, exactWithdraw)}
                                 disabled={busyAction !== null}
-                                className="h-9 px-4 rounded-full border border-[var(--border-highlight)] text-[13px] font-medium text-[var(--text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] transition-colors disabled:opacity-45"
+                                className="h-9 px-4 rounded-full status-err-pill text-[13px] font-medium hover:opacity-85 transition-opacity disabled:opacity-45"
                               >
                                 {busyAction === `autopilot-withdraw-${item.symbol}`
                                   ? "Withdrawing..."
@@ -2019,7 +2035,7 @@ export default function SentinelYieldConsole() {
 
         {/* ALL VAULTS TAB — Full Searchable List in Plain English */}
         {activeTab === "vaults" && (
-          <div className="space-y-5 anim-rise">
+          <div className="space-y-5 anim-tab">
             <div>
               <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text)]">
                 All Live Savings Vaults ({filteredPools.length} of {pools.length})
@@ -2172,13 +2188,21 @@ export default function SentinelYieldConsole() {
                           <td className="py-3.5 px-3">
                             <div className="flex items-center gap-1.5">
                               {pool.severity === "SAFE" && !pool.blacklisted ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[var(--ok-text)]" />
                               ) : pool.severity === "WARNING" && !pool.blacklisted ? (
                                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
                               ) : (
-                                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[var(--text)]" />
+                                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-[var(--err-text)]" />
                               )}
-                              <span className="text-[12px] text-[var(--muted)]">
+                              <span
+                                className={`text-[12px] ${
+                                  pool.severity === "SAFE" && !pool.blacklisted
+                                    ? "text-[var(--ok-text)]"
+                                    : pool.severity === "CRITICAL" || pool.blacklisted
+                                      ? "text-[var(--err-text)]"
+                                      : "text-[var(--muted)]"
+                                }`}
+                              >
                                 {formatSafetyLabel(pool)}
                               </span>
                             </div>
@@ -2189,7 +2213,7 @@ export default function SentinelYieldConsole() {
                                 type="button"
                                 onClick={() => void handleWithdrawPool(pool.poolId)}
                                 disabled={busyAction !== null}
-                                className="h-8 px-3.5 rounded-full border border-[var(--border-highlight)] text-[var(--text)] hover:bg-[var(--btn-primary-bg)] hover:text-[var(--btn-primary-text)] text-[12px] font-medium transition-colors disabled:opacity-45"
+                                className="h-8 px-3.5 rounded-full status-err-pill text-[12px] font-medium hover:opacity-85 transition-opacity disabled:opacity-45"
                               >
                                 Withdraw
                               </button>
@@ -2246,7 +2270,7 @@ export default function SentinelYieldConsole() {
                         <button
                           type="button"
                           onClick={() => void handleWithdrawPool(pool.poolId)}
-                          className="h-7 px-3 rounded-full border border-[var(--border-highlight)] text-[var(--text)] font-medium"
+                          className="h-7 px-3 rounded-full status-err-pill font-medium"
                         >
                           Withdraw
                         </button>
@@ -2273,7 +2297,7 @@ export default function SentinelYieldConsole() {
 
         {/* SAFETY & PROOFS TAB — Plain-English Verification for Judges & Curious Users */}
         {activeTab === "safety" && (
-          <div className="space-y-6 anim-rise">
+          <div className="space-y-6 anim-tab">
             <div>
               <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text)]">
                 Safety Controls &amp; Public Proofs

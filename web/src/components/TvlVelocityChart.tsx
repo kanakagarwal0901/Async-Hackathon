@@ -106,7 +106,7 @@ export function TvlVelocityChart({
                     </span>
                   )}
                   {isRisky ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] text-[12px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full status-err-pill text-[12px] font-medium">
                       <ShieldAlert className="w-3 h-3" />
                       {riskBadgeText}
                     </span>
@@ -116,7 +116,7 @@ export function TvlVelocityChart({
                       {warnBadgeText}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[var(--text)] text-[12px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full status-ok-pill text-[12px] font-medium">
                       <CheckCircle2 className="w-3 h-3" />
                       Safe
                     </span>
@@ -139,9 +139,9 @@ export function TvlVelocityChart({
                     <span>How full:</span>
                     <span className="w-16 h-1.5 rounded-full bg-[var(--track)] overflow-hidden inline-block">
                       <span
-                        className={`block h-full transition-[width] duration-500 ease-out ${
+                        className={`block h-full transition-[width] duration-700 ease-out ${
                           fullnessPct > (maxUtilPct ?? 100) || isRisky
-                            ? "bg-[var(--fill)]"
+                            ? "bg-[var(--err-dot)]"
                             : isWarning || fullnessPct >= 85
                               ? "bg-[var(--fill)] opacity-75"
                               : "bg-[var(--fill)] opacity-55"

@@ -80,11 +80,17 @@ export function AppleNav({
           <span className="text-[16px] font-semibold tracking-tight text-[var(--text)]">
             SentinelYield
           </span>
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-medium bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[var(--muted)]">
+          <span
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-medium ${
+              agentOnline
+                ? "status-ok-pill"
+                : "bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[var(--muted)]"
+            }`}
+          >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 agentOnline
-                  ? "bg-[var(--text)] pulse-dot-mono"
+                  ? "bg-[var(--ok-dot)] pulse-dot-mono"
                   : "bg-[var(--faint)]"
               }`}
             />
@@ -172,12 +178,12 @@ export function AppleNav({
             onClick={onToggleTheme}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-            className="inline-flex items-center justify-center w-8 h-8 rounded-full mono-btn-secondary shrink-0"
+            className="group inline-flex items-center justify-center w-8 h-8 rounded-full mono-btn-secondary shrink-0"
           >
             {theme === "dark" ? (
-              <Sun className="w-4 h-4" />
+              <Sun className="w-4 h-4 transition-transform duration-300 group-hover:rotate-45" />
             ) : (
-              <Moon className="w-4 h-4" />
+              <Moon className="w-4 h-4 transition-transform duration-300 group-hover:-rotate-12" />
             )}
           </button>
 

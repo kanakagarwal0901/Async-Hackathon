@@ -59,7 +59,7 @@ export function HederaLedgerPanel({
             {pnlSummary ? (
               <>
                 Net Earnings{" "}
-                <strong className="text-[var(--text)]">
+                <strong className={pnlSummary.isProfitable ? "text-[var(--ok-text)]" : "text-[var(--err-text)]"}>
                   {net >= 0 ? `+${net.toFixed(4)}` : net.toFixed(4)} HBAR
                 </strong>{" "}
                 · Fees Earned {rev.toFixed(2)} HBAR · Data Costs {cost.toFixed(4)} HBAR

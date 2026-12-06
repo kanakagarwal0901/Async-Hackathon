@@ -82,7 +82,7 @@ export function EnsGuardrailPanel({
               <span
                 className={`px-2.5 py-0.5 rounded-full font-medium border ${
                   capabilities.monitorActive
-                    ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-transparent"
+                    ? "status-ok-pill"
                     : "bg-[var(--surface-muted)] text-[var(--muted)] border-[var(--border-subtle)]"
                 }`}
               >
@@ -91,7 +91,7 @@ export function EnsGuardrailPanel({
               <span
                 className={`px-2.5 py-0.5 rounded-full font-medium border ${
                   capabilities.bloxchainOnChainReady
-                    ? "bg-[var(--surface-elevated)] text-[var(--text)] border-[var(--border-strong)]"
+                    ? "status-ok-pill"
                     : "bg-[var(--surface-muted)] text-[var(--muted)] border-[var(--border-subtle)]"
                 }`}
               >
@@ -100,7 +100,7 @@ export function EnsGuardrailPanel({
               <span
                 className={`px-2.5 py-0.5 rounded-full font-medium border ${
                   capabilities.hederaX402Ready
-                    ? "bg-[var(--surface-elevated)] text-[var(--text)] border-[var(--border-strong)]"
+                    ? "status-ok-pill"
                     : "bg-[var(--surface-muted)] text-[var(--muted)] border-[var(--border-subtle)]"
                 }`}
               >
@@ -149,7 +149,7 @@ export function EnsGuardrailPanel({
         </div>
 
         {blacklistedPools.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-[var(--rule)] text-[13px] text-[var(--text)]">
+          <div className="mt-4 pt-3 border-t border-[var(--rule)] text-[13px] text-[var(--err-text)]">
             <strong>Blocked Vaults ({blacklistedPools.length}):</strong>{" "}
             <span className="text-[var(--muted)]">
               {blacklistedPools.map((b) => `${b.poolId} (${b.reason})`).join(" · ")}
@@ -194,9 +194,9 @@ export function EnsGuardrailPanel({
                     key={ev.id}
                     className={`rounded-xl border p-3 transition-colors ${
                       ev.type === "AUTO_EMERGENCY_EXIT" || ev.type === "ANOMALY_ALERT"
-                        ? "border-[var(--border-highlight)] bg-[var(--surface-elevated)]"
+                        ? "border-[var(--err-border)] bg-[var(--err-bg)]"
                         : ev.type === "STAKE" || ev.type === "WITHDRAW"
-                          ? "border-[var(--border-strong)] bg-[var(--surface-muted)]"
+                          ? "border-[var(--ok-border)] bg-[var(--ok-bg)]"
                           : "border-[var(--border-subtle)] bg-[var(--surface-muted)]"
                     }`}
                   >
@@ -273,7 +273,7 @@ export function EnsGuardrailPanel({
                 type="button"
                 onClick={() => onTestGuardrail("ALLOWED")}
                 disabled={busyAction !== null}
-                className="h-9 px-3 rounded-full mono-btn-primary text-[12px] font-medium whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
+                className="h-9 px-3 rounded-full status-ok-pill text-[12px] font-medium whitespace-nowrap inline-flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity disabled:opacity-45"
               >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 {busyAction === "blox-ALLOWED" ? "Testing..." : "Test Safe Action"}
@@ -282,7 +282,7 @@ export function EnsGuardrailPanel({
                 type="button"
                 onClick={() => onTestGuardrail("REJECTED")}
                 disabled={busyAction !== null}
-                className="h-9 px-3 rounded-full mono-btn-secondary text-[12px] font-medium whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-45"
+                className="h-9 px-3 rounded-full status-err-pill text-[12px] font-medium whitespace-nowrap inline-flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity disabled:opacity-45"
               >
                 <XCircle className="w-3.5 h-3.5 shrink-0" />
                 {busyAction === "blox-REJECTED" ? "Testing..." : "Test Block Rule"}
@@ -291,13 +291,17 @@ export function EnsGuardrailPanel({
 
             {guardrailTrace ? (
               <div
-                className={`p-3.5 rounded-xl border text-[13px] space-y-1.5 ${
+                className={`p-3.5 rounded-xl border text-[13px] space-y-1.5 anim-tab ${
                   guardrailTrace.kind === "ALLOWED"
-                    ? "bg-[var(--surface-elevated)] border-[var(--border-strong)] text-[var(--text)]"
-                    : "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border-transparent"
+                    ? "bg-[var(--ok-bg)] border-[var(--ok-border)] text-[var(--text)]"
+                    : "bg-[var(--err-bg)] border-[var(--err-border)] text-[var(--text)]"
                 }`}
               >
-                <div className="flex items-center gap-1.5 font-semibold">
+                <div
+                  className={`flex items-center gap-1.5 font-semibold ${
+                    guardrailTrace.kind === "ALLOWED" ? "text-[var(--ok-text)]" : "text-[var(--err-text)]"
+                  }`}
+                >
                   {guardrailTrace.kind === "ALLOWED" ? (
                     <ShieldCheck className="w-4 h-4 shrink-0" />
                   ) : (

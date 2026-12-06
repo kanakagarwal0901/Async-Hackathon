@@ -145,22 +145,22 @@ export function AppleProductTour({
           </div>
 
           <div className="space-y-3">
-            <div className="group p-4 rounded-xl bg-[var(--surface-elevated)] border border-[var(--border-highlight)] flex items-center justify-between gap-3 transition-colors">
+            <div className="group p-4 rounded-xl bg-[var(--ok-bg)] border border-[var(--ok-border)] flex items-center justify-between gap-3 transition-colors">
               <span className="inline-flex items-center gap-2 text-[14px] font-medium text-[var(--text)]">
-                <ShieldCheck className="w-4 h-4 text-[var(--text)] shrink-0 icon-lift" />
+                <ShieldCheck className="w-4 h-4 text-[var(--ok-text)] shrink-0 icon-lift" />
                 Saved with SentinelYield
               </span>
-              <span className="text-[20px] font-semibold text-[var(--text)] tabular-nums whitespace-nowrap shrink-0">
+              <span className="text-[20px] font-semibold text-[var(--ok-text)] tabular-nums whitespace-nowrap shrink-0">
                 ${rescuedAmount.toLocaleString()}
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-[var(--surface-muted)] border border-[var(--border-subtle)] flex items-center justify-between gap-3 opacity-80">
+            <div className="p-4 rounded-xl bg-[var(--err-bg)] border border-[var(--err-border)] flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 text-[14px] text-[var(--muted)]">
-                <Lock className="w-4 h-4 text-[var(--faint)] shrink-0" />
+                <Lock className="w-4 h-4 text-[var(--err-text)] shrink-0" />
                 Manual Investor (Notices Too Late)
               </span>
-              <span className="text-[20px] font-semibold text-[var(--faint)] tabular-nums whitespace-nowrap shrink-0">
+              <span className="text-[20px] font-semibold text-[var(--err-text)] tabular-nums whitespace-nowrap shrink-0">
                 $0 left
               </span>
             </div>
