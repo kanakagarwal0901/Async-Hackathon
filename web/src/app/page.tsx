@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Wallet,
+  X,
 } from "lucide-react";
 import { AppleNav } from "@/components/AppleNav";
 import { DemoLabPanel } from "@/components/DemoLabPanel";
@@ -165,6 +166,8 @@ export default function SentinelYieldConsole() {
   const connectedWalletRef = useRef<string | null>(null);
   const syncSeqRef = useRef<number>(0);
   const [monitorEvents, setMonitorEvents] = useState<MonitorEvent[]>([]);
+  const [dismissedRescueIds, setDismissedRescueIds] = useState<string[]>([]);
+  const [rescueNowMs, setRescueNowMs] = useState<number>(() => Date.now());
   const [blacklistedPools, setBlacklistedPools] = useState<BlacklistedPoolEntry[]>([]);
   const [scanCount, setScanCount] = useState<number>(0);
   const [capabilities, setCapabilities] = useState<AgentCapabilities | null>(null);
@@ -287,7 +290,10 @@ export default function SentinelYieldConsole() {
     };
     if (typeof mon?.scanCount === "number") setScanCount(mon.scanCount);
     if (Array.isArray(mon?.blacklistedPools)) setBlacklistedPools(mon.blacklistedPools);
-    if (Array.isArray(mon?.events)) setMonitorEvents(mon.events);
+    if (Array.isArray(mon?.events)) {
+      setMonitorEvents(mon.events);
+      setRescueNowMs(Date.now());
+    }
 
     if (Array.isArray(agentData.autoExits)) {
       const exits = agentData.autoExits as Array<{
@@ -625,6 +631,21 @@ export default function SentinelYieldConsole() {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [fetchHealth, syncLivePools, fetchPnlLedger, fetchConnectedEthBalance]);
+
+  // Auto-expire temporary AI auto-rescue alert banners after 90 seconds
+  useEffect(() => {
+    const hasActiveRescue = monitorEvents.some(
+      (ev) =>
+        ev.type === "AUTO_EMERGENCY_EXIT" &&
+        !dismissedRescueIds.includes(ev.id) &&
+        Date.now() - ev.timestampMs <= 90_000
+    );
+    if (!hasActiveRescue) return;
+    const t = setInterval(() => {
+      setRescueNowMs(Date.now());
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [monitorEvents, dismissedRescueIds]);
 
   const stakeablePools = useMemo(() => {
     return pools
@@ -1928,8 +1949,17 @@ export default function SentinelYieldConsole() {
                   </div>
 
                   {(() => {
+                    const latestStakeMs = monitorEvents
+                      .filter((ev) => ev.type === "STAKE")
+                      .reduce((max, ev) => Math.max(max, ev.timestampMs), 0);
                     const recentRescues = monitorEvents
-                      .filter((ev) => ev.type === "AUTO_EMERGENCY_EXIT")
+                      .filter(
+                        (ev) =>
+                          ev.type === "AUTO_EMERGENCY_EXIT" &&
+                          !dismissedRescueIds.includes(ev.id) &&
+                          ev.timestampMs >= latestStakeMs &&
+                          rescueNowMs - ev.timestampMs <= 90_000
+                      )
                       .slice(0, 3);
                     if (recentRescues.length === 0) return null;
                     return (
@@ -1939,9 +1969,24 @@ export default function SentinelYieldConsole() {
                             <ShieldCheck className="w-4 h-4 shrink-0" />
                             AI Auto-Rescue Saved Your Funds
                           </span>
-                          <span className="px-2.5 py-0.5 rounded-full status-ok-pill text-[11px] font-medium">
-                            Returned to MetaMask
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full status-ok-pill text-[11px] font-medium">
+                              Returned to MetaMask
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDismissedRescueIds((prev) => [
+                                  ...prev,
+                                  ...recentRescues.map((r) => r.id),
+                                ])
+                              }
+                              aria-label="Dismiss rescue notification"
+                              className="p-1 rounded-full hover:bg-[var(--surface)] text-[var(--ok-text)] transition-colors cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                         <div className="space-y-2">
                           {recentRescues.map((ev) => (
