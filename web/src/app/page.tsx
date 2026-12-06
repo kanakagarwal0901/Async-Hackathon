@@ -708,6 +708,9 @@ export default function SentinelYieldConsole() {
       const aHas = a.walletBalance > 0.0001 ? 1 : 0;
       const bHas = b.walletBalance > 0.0001 ? 1 : 0;
       if (bHas !== aHas) return bHas - aHas;
+      const aGuarded = a.fallbackPool.protocol === "GuardedYieldPool" ? 1 : 0;
+      const bGuarded = b.fallbackPool.protocol === "GuardedYieldPool" ? 1 : 0;
+      if (bGuarded !== aGuarded) return bGuarded - aGuarded;
       if (a.isBlocked !== b.isBlocked) return a.isBlocked ? 1 : -1;
       if (b.apyBps !== a.apyBps) return b.apyBps - a.apyBps;
       return b.walletBalance - a.walletBalance;
@@ -1997,6 +2000,61 @@ export default function SentinelYieldConsole() {
                     </div>
                   </div>
 
+                  {(() => {
+                    const recentRescues = monitorEvents
+                      .filter((ev) => ev.type === "AUTO_EMERGENCY_EXIT")
+                      .slice(0, 3);
+                    if (recentRescues.length === 0) return null;
+                    return (
+                      <div className="p-4 rounded-xl bg-[var(--ok-bg)] border border-[var(--ok-border)] space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--ok-text)]">
+                            <ShieldCheck className="w-4 h-4 shrink-0" />
+                            AI Auto-Rescue Saved Your Funds
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full status-ok-pill text-[11px] font-medium">
+                            Returned to MetaMask
+                          </span>
+                        </div>
+                        <div className="space-y-2">
+                          {recentRescues.map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] text-[12px] space-y-1"
+                            >
+                              <div className="font-medium text-[var(--text)]">
+                                {ev.poolName ? `Exited ${ev.poolName}` : "Autonomous Emergency Rescue"}
+                              </div>
+                              <div className="text-[var(--muted)]">{ev.message}</div>
+                              <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                {ev.etherscanUrl && (
+                                  <a
+                                    href={ev.etherscanUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 font-medium text-[var(--text)] underline underline-offset-2"
+                                  >
+                                    View Etherscan Withdraw Proof <ArrowUpRight className="w-3 h-3" />
+                                  </a>
+                                )}
+                                {ev.hcsHashscanUrl && (
+                                  <a
+                                    href={ev.hcsHashscanUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 font-medium text-[var(--text)] underline underline-offset-2"
+                                  >
+                                    Hedera HCS Audit <ArrowUpRight className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {investedByToken.length > 0 ? (
                     <div className="space-y-3">
                       {investedByToken.map((item) => {
@@ -2059,6 +2117,24 @@ export default function SentinelYieldConsole() {
                                     ? `${item.deployedAmt + item.directAmt > 0 ? " · " : ""}${item.standbyAmt.toFixed(4)} in Safe Standby`
                                     : ""}
                                 </p>
+                                {item.pools.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-1.5 tabular-nums">
+                                    {item.pools.map((p) => (
+                                      <span
+                                        key={p.poolId}
+                                        className="px-2.5 py-1 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] text-[11px] text-[var(--text)]"
+                                      >
+                                        {p.poolName}:{" "}
+                                        <strong>
+                                          {p.userStaked.toFixed(4)} {p.symbol}
+                                        </strong>{" "}
+                                        <span className="text-[var(--muted)]">
+                                          ({(p.apyBps / 100).toFixed(2)}% APY)
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </div>
 
@@ -2168,10 +2244,10 @@ export default function SentinelYieldConsole() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("safety")}
+                    onClick={() => setActiveTab("demo")}
                     className="text-[var(--text)] font-medium hover:underline underline-offset-4"
                   >
-                    Verify security &rarr;
+                    Simulate Pool Crash (Live Demo) &rarr;
                   </button>
                 </div>
               </section>
@@ -2549,6 +2625,7 @@ export default function SentinelYieldConsole() {
             ensResult={ensResult}
             ensLoading={ensLoading}
             busyAction={busyAction}
+            onBackToOverview={() => setActiveTab("overview")}
             onRefreshScan={() => syncLivePools(true)}
             onApplyAgentState={applyAgentState}
             onTestGuardrail={handleBloxchainTest}

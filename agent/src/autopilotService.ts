@@ -607,9 +607,15 @@ export class AutopilotService {
     }
 
     const pctBps = withdrawPct === 50 ? 5000n : 10000n;
-    const rescuedRaw = withdrawPct === 50 ? (deployedRaw * 5000n) / 10000n : pos[2];
-    const rescuedHuman = Number(formatUnits(rescuedRaw, decimals));
     const unwrapEth = pool.symbol?.toUpperCase() === "WETH";
+    const balBefore = !unwrapEth
+      ? await publicClient.readContract({
+          address: pool.tokenAddress as Address,
+          abi: ERC20_ABI,
+          functionName: "balanceOf",
+          args: [callerAddress],
+        })
+      : 0n;
 
     const txHash = await walletClient.writeContract({
       address: vaultAddress,
@@ -628,6 +634,20 @@ export class AutopilotService {
       chain: sepolia,
     });
     await publicClient.waitForTransactionReceipt({ hash: txHash });
+
+    let rescuedRaw = withdrawPct === 50 ? (deployedRaw * 5000n) / 10000n : pos[2];
+    if (!unwrapEth) {
+      const balAfter = await publicClient.readContract({
+        address: pool.tokenAddress as Address,
+        abi: ERC20_ABI,
+        functionName: "balanceOf",
+        args: [callerAddress],
+      });
+      if (balAfter > balBefore) {
+        rescuedRaw = balAfter - balBefore;
+      }
+    }
+    const rescuedHuman = Number(formatUnits(rescuedRaw, decimals));
 
     return {
       withdrew: true,

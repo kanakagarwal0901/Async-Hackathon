@@ -388,7 +388,17 @@ export class PoolMonitorService {
           }
         }
 
-        const criticalCount = evaluations.filter((e) => e.shouldEmergencyWithdraw).length;
+        if (autoExits.some((x) => x.withdrew)) {
+          try {
+            const postRescueDiscovery = await discoverAllOnChainPools(targetCaller);
+            this.latestDiscovery = postRescueDiscovery;
+            this.latestEvaluations = postRescueDiscovery.pools.map((p) => this.detector.evaluate(p));
+          } catch {
+            // keep latest snapshot if post-rescue refresh transiently fails
+          }
+        }
+
+        const criticalCount = this.latestEvaluations.filter((e) => e.shouldEmergencyWithdraw).length;
         if (this.scanCount === 1 || triggerReason !== "Scheduled real-time monitor tick") {
           this.pushEvent({
             type: "SCAN",

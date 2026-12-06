@@ -4,16 +4,17 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Coins,
   Lock,
-  Play,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   XCircle,
 } from "lucide-react";
 import {
@@ -103,6 +104,7 @@ interface DemoLabPanelProps {
   ensResult: EnsResolution | null;
   ensLoading: boolean;
   busyAction: string | null;
+  onBackToOverview: () => void;
   onRefreshScan: () => Promise<void>;
   onApplyAgentState: (state: Record<string, unknown>) => void;
   onTestGuardrail: (mode: "ALLOWED" | "REJECTED") => Promise<void>;
@@ -119,12 +121,9 @@ export function DemoLabPanel({
   autopilotVaultAddress,
   bloxchainAccount,
   sepoliaAccount,
-  hederaAccount,
   pools,
-  scanCount,
   policy,
   capabilities,
-  blacklistedPools,
   monitorEvents,
   pnlSummary,
   guardrailTrace,
@@ -132,6 +131,7 @@ export function DemoLabPanel({
   ensResult,
   ensLoading,
   busyAction,
+  onBackToOverview,
   onRefreshScan,
   onApplyAgentState,
   onTestGuardrail,
@@ -145,7 +145,6 @@ export function DemoLabPanel({
   const [exploitReport, setExploitReport] = useState<ExploitRescueReport | null>(null);
   const [guardReport, setGuardReport] = useState<GuardVerifyReport | null>(null);
 
-  // Split tester state — initialized dynamically from live on-chain pools & TVLs
   const [splitSymbol, setSplitSymbol] = useState<string>("");
   const [splitAmount, setSplitAmount] = useState<string>("");
   const [splitResult, setSplitResult] = useState<{
@@ -167,17 +166,14 @@ export function DemoLabPanel({
     }>;
   } | null>(null);
 
-  const [suiteSteps, setSuiteSteps] = useState<
-    Array<{ id: string; label: string; status: "PENDING" | "RUNNING" | "PASS" | "FAIL"; detail?: string }>
-  >([]);
-
-  const uniqueProtocols = Array.from(new Set(pools.map((p) => p.protocol)));
+  const guardedPools = pools.filter((p) => p.protocol === "GuardedYieldPool");
   const criticalPools = pools.filter((p) => p.severity === "CRITICAL" || p.blacklisted);
   const safePools = pools.filter((p) => p.severity === "SAFE" && !p.blacklisted);
-  const guardedPools = pools.filter((p) => p.protocol === "GuardedYieldPool");
+  const activeGuardedInvested = guardedPools.filter((p) => p.userStaked > 0);
+  const totalGuardedUserStaked = guardedPools.reduce((acc, p) => acc + p.userStaked, 0);
 
-  const runAbnormalityDemo = async (mode: "TIER1_50" | "TIER3_100") => {
-    setDemoBusy(`exploit-${mode}`);
+  const runAbnormalityDemo = async (poolId: string, mode: "TIER1_50" | "TIER3_100") => {
+    setDemoBusy(`crash-${poolId}-${mode}`);
     setDemoError(null);
     try {
       const res = await fetch(`${agentUrl}/api/demo/abnormality-rescue`, {
@@ -185,13 +181,14 @@ export function DemoLabPanel({
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          poolId,
           mode,
           callerAddress: connectedWallet || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setDemoError(data.error || "Abnormality rescue test failed");
+        setDemoError(data.error || "Pool crash simulation failed");
         return;
       }
       setExploitReport(data as ExploitRescueReport);
@@ -204,17 +201,18 @@ export function DemoLabPanel({
     }
   };
 
-  const runRestorePool = async () => {
-    setDemoBusy("restore-pool");
+  const runRestorePool = async (poolId: string) => {
+    setDemoBusy(`restore-${poolId}`);
     setDemoError(null);
     try {
+      const matchDrain = exploitReport?.poolId === poolId ? exploitReport.drainedAmount : 0;
       const res = await fetch(`${agentUrl}/api/demo/restore-pool`, {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          poolId: exploitReport?.poolId,
-          restoreAmount: exploitReport ? Math.ceil(exploitReport.drainedAmount) : 0,
+          poolId,
+          restoreAmount: matchDrain > 0 ? Math.ceil(matchDrain) : 0,
           callerAddress: connectedWallet || undefined,
         }),
       });
@@ -224,7 +222,7 @@ export function DemoLabPanel({
         return;
       }
       if (data.state) onApplyAgentState(data.state);
-      setExploitReport(null);
+      if (exploitReport?.poolId === poolId) setExploitReport(null);
     } catch (err) {
       setDemoError(err instanceof Error ? err.message : "Failed to restore pool");
     } finally {
@@ -280,68 +278,12 @@ export function DemoLabPanel({
     }
   };
 
-  const runFullJudgeTour = async () => {
-    setDemoBusy("full-tour");
-    setDemoError(null);
-    const steps = [
-      { id: "scan", label: "1. Live Multi-Protocol Discovery & Guard-4 Scan", status: "PENDING" as const },
-      { id: "split", label: "2. AI Profit-Maximizing Multi-Pool Split Calculation", status: "PENDING" as const },
-      { id: "guards", label: "3. Verify All 5 Defense Tiers Against Policy", status: "PENDING" as const },
-      { id: "ens", label: "4. ENSv2 UniversalResolver Identity & Policy Sync", status: "PENDING" as const },
-      { id: "blox", label: "5. Bloxchain GuardController On-Chain Firewall", status: "PENDING" as const },
-      { id: "x402", label: "6. Hedera x402 Payment Settlement & HCS Receipt", status: "PENDING" as const },
-    ];
-    setSuiteSteps(steps);
-
-    const updateStep = (
-      id: string,
-      status: "RUNNING" | "PASS" | "FAIL",
-      detail?: string
-    ) => {
-      setSuiteSteps((prev) => prev.map((s) => (s.id === id ? { ...s, status, detail } : s)));
-    };
-
-    try {
-      updateStep("scan", "RUNNING");
-      await onRefreshScan();
-      updateStep("scan", "PASS", `Scanned live vaults across ${uniqueProtocols.join(", ") || "networks"}`);
-
-      updateStep("split", "RUNNING");
-      const splitTargetSym = splitSymbol || tokenOptions[0] || "";
-      const splitTargetAmt = splitAmount || "0";
-      if (!splitTargetSym || Number(splitTargetAmt) <= 0) {
-        updateStep("split", "FAIL", "Wait for live pool discovery to populate token liquidity");
-      } else {
-        await runSplitPreview(splitTargetSym, splitTargetAmt);
-        updateStep("split", "PASS", `Calculated optimal ${splitTargetSym} split from live pool TVLs`);
-      }
-
-      updateStep("guards", "RUNNING");
-      await runVerifyGuards();
-      updateStep("guards", "PASS", "Verified Tier 1, Tier 2, Tier 3, Guard 4 & Guard 5 verdicts");
-
-      updateStep("ens", "RUNNING");
-      await onResolveEns();
-      updateStep("ens", "PASS", `Resolved ${ensInput || "agent .eth name"} live from Sepolia`);
-
-      updateStep("blox", "RUNNING");
-      await onTestGuardrail("ALLOWED");
-      updateStep("blox", "PASS", "Executed on-chain Bloxchain GuardController ALLOWED meta-tx");
-
-      updateStep("x402", "RUNNING");
-      await onRunX402AutoPay();
-      updateStep("x402", "PASS", "Settled Hedera x402 payment and logged HCS proof");
-    } catch (err) {
-      setDemoError(err instanceof Error ? err.message : "Full tour encountered an error");
-    } finally {
-      setDemoBusy(null);
-    }
-  };
-
   const tokenOptions = Array.from(
     new Set(
       pools
-        .filter((p) => p.chain === "sepolia" && (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool"))
+        .filter(
+          (p) => p.chain === "sepolia" && (p.protocol === "Aave V3" || p.protocol === "GuardedYieldPool")
+        )
         .map((p) => p.symbol.toUpperCase())
     )
   );
@@ -349,7 +291,6 @@ export function DemoLabPanel({
     tokenOptions.unshift("ETH");
   }
 
-  // Derive default token (prefer a token that has >=2 live safe pools so split shows clearly) & TVL-scaled amount
   useEffect(() => {
     if (tokenOptions.length === 0) return;
     if (!splitSymbol || !tokenOptions.includes(splitSymbol)) {
@@ -368,10 +309,6 @@ export function DemoLabPanel({
     return p.chain === "sepolia" && p.symbol.toUpperCase() === target && p.availableLiquidity > 0;
   });
   const totalLivePoolLiquidity = activeSplitPools.reduce((acc, p) => acc + p.availableLiquidity, 0);
-  const smallPresetAmount =
-    totalLivePoolLiquidity > 0
-      ? Number((totalLivePoolLiquidity * 0.05).toPrecision(2)).toString()
-      : "";
   const splitPresetAmount =
     totalLivePoolLiquidity > 0
       ? Number((totalLivePoolLiquidity * 0.75).toPrecision(2)).toString()
@@ -385,569 +322,519 @@ export function DemoLabPanel({
 
   return (
     <div className="space-y-6 anim-tab">
-      {/* Header + 1-Click Full Judge Tour */}
+      {/* Simple 3-Step Judge Demo Header */}
       <section className="mono-card rounded-2xl p-6 sm:p-8 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border-subtle)] text-[12px] font-medium text-[var(--text)]">
-              <Sparkles className="w-3.5 h-3.5" />
-              Interactive Judge Verification Console · Zero Simulations
-            </div>
-            <h1 className="text-[24px] sm:text-[32px] font-semibold tracking-[-0.025em] text-[var(--text)]">
-              Live AI Agent Feature &amp; Rescue Demo
+            <h1 className="text-[24px] sm:text-[30px] font-semibold tracking-[-0.025em] text-[var(--text)]">
+              Live Crash Simulator (Pool A &amp; Pool B)
             </h1>
             <p className="text-[14px] text-[var(--muted)] leading-relaxed">
-              Every action here executes against real Ethereum Sepolia contracts and Hedera
-              Testnet—trigger a live exploit drain and watch the agent detect the abnormality and
-              actually withdraw funds back on-chain.
+              Invest <strong className="text-[var(--text)]">mUSDC</strong> on Overview so the AI
+              optimizes across pools, crash either pool below on Sepolia, then go back Home to see
+              your rescued funds safely returned.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => void runFullJudgeTour()}
-            disabled={demoBusy !== null || busyAction !== null || !agentOnline}
-            className="h-11 px-6 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-45"
+            onClick={onBackToOverview}
+            className="h-10 px-5 rounded-full mono-btn-secondary text-[13px] font-medium inline-flex items-center justify-center gap-2 shrink-0"
           >
-            <Play className="w-4 h-4" />
-            {demoBusy === "full-tour" ? "Running Live Checks..." : "Run Full 6-Step Demo Suite"}
+            <ArrowLeft className="w-4 h-4" />
+            Back to Home Overview
           </button>
         </div>
 
-        {/* Live Contract & Infrastructure Telemetry Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px] tabular-nums">
-          <div className="p-3.5 rounded-xl mono-subcard">
-            <div className="text-[var(--faint)]">Autopilot VaultV2</div>
-            {autopilotVaultAddress ? (
-              <a
-                href={`https://sepolia.etherscan.io/address/${autopilotVaultAddress}`}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-0.5 inline-flex items-center gap-1 font-mono font-medium text-[var(--text)] hover:underline"
-              >
-                {autopilotVaultAddress.slice(0, 6)}...{autopilotVaultAddress.slice(-4)}
-                <ArrowUpRight className="w-3 h-3" />
-              </a>
-            ) : (
-              <div className="mt-0.5 text-[var(--muted)]">—</div>
-            )}
-          </div>
-          <div className="p-3.5 rounded-xl mono-subcard">
-            <div className="text-[var(--faint)]">Live Discovery ({uniqueProtocols.length})</div>
-            <div className="mt-0.5 font-semibold text-[var(--text)]">
-              {pools.length} Pools ({safePools.length} Safe · {criticalPools.length} Blocked)
+        {/* Crisp 3-Step Flow */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[13px]">
+          <div className="p-4 rounded-xl mono-subcard space-y-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--faint)]">
+              Step 1 · Home Overview
             </div>
-          </div>
-          <div className="p-3.5 rounded-xl mono-subcard">
-            <div className="text-[var(--faint)]">Agent Watchdog Scans</div>
-            <div className="mt-0.5 font-semibold text-[var(--text)]">
-              {scanCount} Live Checks · {blacklistedPools.length} Blacklisted
+            <div className="font-semibold text-[var(--text)]">
+              {connectedWallet
+                ? totalGuardedUserStaked > 0
+                  ? `${totalGuardedUserStaked.toFixed(2)} mUSDC Live in Pools`
+                  : "Invest mUSDC via AI Autopilot"
+                : "Connect MetaMask & Invest mUSDC"}
             </div>
+            <p className="text-[12px] text-[var(--muted)]">
+              {activeGuardedInvested.length > 0
+                ? `Active in ${activeGuardedInvested.map((p) => p.poolName).join(" & ")}.`
+                : "AI automatically splits your mUSDC across healthy pools to maximize profit."}
+            </p>
           </div>
-          <div className="p-3.5 rounded-xl mono-subcard">
-            <div className="text-[var(--faint)]">Hedera Audit &amp; x402</div>
-            <div className="mt-0.5 font-semibold text-[var(--text)]">
-              {pnlSummary?.hcsTopicId ? `HCS ${pnlSummary.hcsTopicId}` : hederaAccount || "—"}
+
+          <div className="p-4 rounded-xl border border-[var(--border-highlight)] bg-[var(--surface-muted)] space-y-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text)]">
+              Step 2 · Simulate Crash Here
             </div>
+            <div className="font-semibold text-[var(--text)]">Drain Pool A or Pool B On-Chain</div>
+            <p className="text-[12px] text-[var(--muted)]">
+              Fires a real Sepolia exploit drain (`simulateExploitDrain`), triggering our AI
+              guardian to auto-withdraw immediately.
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl mono-subcard space-y-1">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--faint)]">
+              Step 3 · Verify on Home
+            </div>
+            <div className="font-semibold text-[var(--text)]">Money Saved Automatically</div>
+            <p className="text-[12px] text-[var(--muted)]">
+              Return to Overview to see your rescued mUSDC back in MetaMask with Etherscan &amp;
+              Hedera proofs.
+            </p>
           </div>
         </div>
 
-        {suiteSteps.length > 0 && (
-          <div className="p-4 rounded-xl mono-subcard space-y-2">
-            <div className="text-[13px] font-semibold text-[var(--text)]">
-              Live Verification Tour Progress
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {suiteSteps.map((s) => (
-                <div
-                  key={s.id}
-                  className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] flex items-start justify-between gap-2 text-[12px]"
-                >
-                  <div>
-                    <div className="font-medium text-[var(--text)]">{s.label}</div>
-                    {s.detail && <div className="text-[var(--muted)] mt-0.5">{s.detail}</div>}
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
-                      s.status === "PASS"
-                        ? "status-ok-pill"
-                        : s.status === "FAIL"
-                          ? "status-err-pill"
-                          : "bg-[var(--surface-muted)] text-[var(--muted)]"
-                    }`}
-                  >
-                    {s.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {demoError && (
-          <div className="p-3.5 rounded-xl border border-[var(--border-highlight)] bg-[var(--surface-elevated)] text-[13px] text-[var(--err-text)]">
+          <div className="p-3.5 rounded-xl border border-[var(--border-highlight)] bg-[var(--err-bg)] text-[13px] text-[var(--err-text)]">
             {demoError}
           </div>
         )}
       </section>
 
-      {/* DEMO 1: LIVE ON-CHAIN EXPLOIT / ABNORMALITY DRAIN -> REAL AI AUTO-WITHDRAWAL PROOF */}
-      <section className="mono-card rounded-2xl p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-          <div className="space-y-1 max-w-2xl">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-[var(--text)]" />
-              <h2 className="text-[18px] font-semibold text-[var(--text)] tracking-tight">
-                Live Exploit Test: Abnormality Detection &rarr; Real On-Chain Auto-Withdrawal
-              </h2>
-            </div>
-            <p className="text-[13px] text-[var(--muted)]">
-              Executes an actual <code className="font-mono">simulateExploitDrain()</code>{" "}
-              transaction on Sepolia against{" "}
-              <strong className="text-[var(--text)]">
-                {guardedPools[1]?.poolName ?? guardedPools[0]?.poolName ?? "GuardedYieldPool"}
-              </strong>
-              , then runs the live detector—proving our agent really calls on-chain{" "}
-              <code className="font-mono">withdraw / emergencyWithdraw</code> back to the wallet,
-              blacklists the compromised pool, and logs a Hedera HCS alert.
-            </p>
+      {/* Main Crash Controls: Pool A and Pool B Side by Side */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {guardedPools.length === 0 ? (
+          <div className="md:col-span-2 mono-card rounded-2xl p-6 text-[14px] text-[var(--muted)]">
+            Loading live Sepolia Pool A &amp; Pool B...
           </div>
+        ) : (
+          guardedPools.map((pool, idx) => {
+            const label = idx === 0 ? "Pool A" : "Pool B";
+            const isCrit = pool.severity === "CRITICAL" || pool.blacklisted;
+            const crashKeyFull = `crash-${pool.poolId}-TIER3_100`;
+            const crashKeyHalf = `crash-${pool.poolId}-TIER1_50`;
+            const restoreKey = `restore-${pool.poolId}`;
+            const userAmount = pool.userStaked;
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void runAbnormalityDemo("TIER1_50")}
-              disabled={demoBusy !== null || !agentOnline}
-              className="h-9 px-4 rounded-full mono-btn-secondary text-[13px] font-medium disabled:opacity-45"
-            >
-              {demoBusy === "exploit-TIER1_50"
-                ? "Draining 20% & Rescuing..."
-                : "Test Tier 1 (-20% -> 50% Exit)"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void runAbnormalityDemo("TIER3_100")}
-              disabled={demoBusy !== null || !agentOnline}
-              className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
-            >
-              {demoBusy === "exploit-TIER3_100"
-                ? "Draining 60% & Rescuing..."
-                : "Test Tier 3 (-60% -> 100% Rescue)"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void runRestorePool()}
-              disabled={demoBusy !== null || !agentOnline}
-              className="h-9 px-3.5 rounded-full border border-[var(--border-strong)] text-[12px] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)] inline-flex items-center gap-1.5 disabled:opacity-45"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Restore Pool &amp; Reset
-            </button>
-          </div>
-        </div>
-
-        {exploitReport && (
-          <div className="p-4 rounded-xl mono-subcard space-y-3 text-[13px]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-[var(--text)]">
-                Live Rescue Execution Report · {exploitReport.poolName}
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full status-ok-pill text-[12px] font-medium">
-                {exploitReport.autoExits.some((x) => x.withdrew)
-                  ? "On-Chain Auto-Withdraw Confirmed"
-                  : "Telemetry Alert Fired"}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
-              <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--faint)]">1. Real Exploit Drain Tx</div>
-                <div className="font-semibold text-[var(--text)] mt-0.5">
-                  -{exploitReport.drainedAmount.toFixed(2)} mUSDC ({(exploitReport.drainBps / 100).toFixed(0)}%)
-                </div>
-                <div className="text-[11px] text-[var(--muted)]">
-                  TVL: {exploitReport.liquidityBefore.toFixed(2)} &rarr; {exploitReport.liquidityAfter.toFixed(2)}
-                </div>
-                <a
-                  href={exploitReport.drainEtherscanUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1 text-[12px] text-[var(--text)] underline"
-                >
-                  Drain Etherscan <ArrowUpRight className="w-3 h-3" />
-                </a>
-              </div>
-
-              <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--faint)]">2. Guards Triggered</div>
-                <div className="font-semibold text-[var(--text)] mt-0.5">
-                  {exploitReport.evaluation?.triggeredGuards.map((g) => GUARD_LABELS[g]).join(", ") ||
-                    "Anomaly Detected"}
-                </div>
-                <div className="text-[11px] text-[var(--muted)] mt-0.5">
-                  Blacklisted: {exploitReport.evaluation?.blacklisted ? "YES" : "NO"} · Target Exit:{" "}
-                  {exploitReport.evaluation?.withdrawPct ?? 100}%
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)]">
-                <div className="text-[11px] text-[var(--faint)]">3. Agent Actual Withdraw Tx</div>
-                {exploitReport.autoExits.filter((x) => x.withdrew).length > 0 ? (
-                  exploitReport.autoExits
-                    .filter((x) => x.withdrew)
-                    .map((ex, i) => (
-                      <div key={i} className="mt-0.5 space-y-1">
-                        <div className="font-semibold text-[var(--ok-text)]">
-                          Rescued {ex.amountWithdrawn.toFixed(4)} {ex.symbol}
-                        </div>
-                        {ex.etherscanUrl && (
-                          <a
-                            href={ex.etherscanUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-[12px] text-[var(--text)] underline"
-                          >
-                            Rescue Withdraw Etherscan <ArrowUpRight className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-                    ))
-                ) : (
-                  <div className="text-[12px] text-[var(--muted)] mt-0.5">
-                    0 active shares held in pool during drain test.
+            return (
+              <section
+                key={pool.poolId}
+                className={`mono-card rounded-2xl p-6 flex flex-col justify-between gap-5 ${
+                  isCrit ? "border-[var(--err-border)]" : ""
+                }`}
+              >
+                <div className="space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[12px] font-medium text-[var(--faint)]">{label}</div>
+                      <h2 className="text-[19px] font-semibold text-[var(--text)] tracking-tight">
+                        {pool.poolName}
+                      </h2>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[12px] font-medium shrink-0 ${
+                        isCrit ? "status-err-pill" : "status-ok-pill"
+                      }`}
+                    >
+                      {isCrit ? "Crashed · Blacklisted" : "Healthy · Safe"}
+                    </span>
                   </div>
+
+                  <div className="grid grid-cols-3 gap-2.5 text-[12px] tabular-nums">
+                    <div className="p-3 rounded-xl mono-subcard">
+                      <div className="text-[var(--faint)]">Yearly Return</div>
+                      <div className="mt-0.5 text-[15px] font-semibold text-[var(--text)]">
+                        {(pool.apyBps / 100).toFixed(2)}%
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl mono-subcard">
+                      <div className="text-[var(--faint)]">Pool Liquidity</div>
+                      <div className="mt-0.5 text-[15px] font-semibold text-[var(--text)]">
+                        {pool.availableLiquidity.toLocaleString(undefined, {
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        {pool.symbol}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl mono-subcard">
+                      <div className="text-[var(--faint)]">Your Deposit</div>
+                      <div
+                        className={`mt-0.5 text-[15px] font-semibold ${
+                          userAmount > 0 ? "text-[var(--ok-text)]" : "text-[var(--muted)]"
+                        }`}
+                      >
+                        {connectedWallet ? `${userAmount.toFixed(2)} ${pool.symbol}` : "0"}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void runAbnormalityDemo(pool.poolId, "TIER3_100")}
+                    disabled={demoBusy !== null || !agentOnline}
+                    className="w-full h-11 px-5 rounded-full mono-btn-primary text-[14px] font-medium inline-flex items-center justify-center gap-2 disabled:opacity-45"
+                  >
+                    <ShieldAlert className="w-4 h-4" />
+                    {demoBusy === crashKeyFull
+                      ? `Crashing ${label} & Auto-Rescuing...`
+                      : `Simulate ${label} Crash (-60% Drain)`}
+                  </button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                    <button
+                      type="button"
+                      onClick={() => void runAbnormalityDemo(pool.poolId, "TIER1_50")}
+                      disabled={demoBusy !== null || !agentOnline}
+                      className="h-8 px-3.5 rounded-full mono-btn-secondary font-medium disabled:opacity-45"
+                    >
+                      {demoBusy === crashKeyHalf ? "Draining 20%..." : "Fast Velocity (-20% -> 50% Exit)"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void runRestorePool(pool.poolId)}
+                      disabled={demoBusy !== null || !agentOnline}
+                      className="h-8 px-3 rounded-full border border-[var(--border-strong)] text-[var(--muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {demoBusy === restoreKey ? "Restoring..." : `Reset ${label}`}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            );
+          })
+        )}
+      </div>
+
+      {/* Clear On-Chain Rescue Receipt Right After Crashing Pool A or Pool B */}
+      {exploitReport && (
+        <section className="mono-card rounded-2xl p-6 space-y-4 border-[var(--ok-border)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[12px] font-semibold text-[var(--ok-text)]">
+                AI Rescue Complete · {exploitReport.poolName}
+              </div>
+              <h3 className="text-[18px] font-semibold text-[var(--text)]">
+                {exploitReport.autoExits.some((x) => x.withdrew)
+                  ? `Agent Automatically Withdrew ${exploitReport.autoExits
+                      .filter((x) => x.withdrew)
+                      .reduce((s, x) => s + x.amountWithdrawn, 0)
+                      .toFixed(4)} mUSDC & Saved Your Funds`
+                  : "Pool Crash Detected & Blacklisted On-Chain"}
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={onBackToOverview}
+              className="h-10 px-5 rounded-full mono-btn-primary text-[13px] font-medium inline-flex items-center gap-2"
+            >
+              Back to Home Overview
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px] tabular-nums">
+            <div className="p-3.5 rounded-xl mono-subcard">
+              <div className="text-[11px] text-[var(--faint)]">1. Simulated Pool Crash</div>
+              <div className="font-semibold text-[var(--text)] mt-0.5">
+                -{exploitReport.drainedAmount.toFixed(2)} mUSDC (
+                {(exploitReport.drainBps / 100).toFixed(0)}%)
+              </div>
+              <div className="text-[12px] text-[var(--muted)]">
+                Liquidity: {exploitReport.liquidityBefore.toFixed(2)} &rarr;{" "}
+                {exploitReport.liquidityAfter.toFixed(2)}
+              </div>
+              <a
+                href={exploitReport.drainEtherscanUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-flex items-center gap-1 text-[12px] text-[var(--text)] underline"
+              >
+                Crash Tx Etherscan <ArrowUpRight className="w-3 h-3" />
+              </a>
+            </div>
+
+            <div className="p-3.5 rounded-xl mono-subcard">
+              <div className="text-[11px] text-[var(--faint)]">2. AI Anomaly Detection</div>
+              <div className="font-semibold text-[var(--text)] mt-0.5">
+                {exploitReport.evaluation?.triggeredGuards.map((g) => GUARD_LABELS[g]).join(", ") ||
+                  "Abnormality Detected"}
+              </div>
+              <div className="text-[12px] text-[var(--muted)] mt-0.5">
+                Pool Blacklisted: {exploitReport.evaluation?.blacklisted ? "YES" : "NO"} · Exit{" "}
+                {exploitReport.evaluation?.withdrawPct ?? 100}%
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl mono-subcard">
+              <div className="text-[11px] text-[var(--faint)]">3. Agent Auto-Withdrawal</div>
+              {exploitReport.autoExits.filter((x) => x.withdrew).length > 0 ? (
+                exploitReport.autoExits
+                  .filter((x) => x.withdrew)
+                  .map((ex, i) => (
+                    <div key={i} className="mt-0.5 space-y-1">
+                      <div className="font-semibold text-[var(--ok-text)]">
+                        Saved {ex.amountWithdrawn.toFixed(4)} {ex.symbol} &rarr; Wallet
+                      </div>
+                      {ex.etherscanUrl && (
+                        <a
+                          href={ex.etherscanUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[12px] text-[var(--text)] underline"
+                        >
+                          Rescue Tx Etherscan <ArrowUpRight className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  ))
+              ) : (
+                <div className="text-[12px] text-[var(--muted)] mt-0.5">
+                  Pool flagged CRITICAL &amp; blocked before funds could be deployed.
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Collapsible Advanced Protocol Tools (Kept Out of Judges' Way Unless Opened) */}
+      <details className="mono-card rounded-2xl p-5">
+        <summary className="cursor-pointer list-none flex items-center justify-between text-[14px] font-semibold text-[var(--text)]">
+          <span>Advanced Protocol Verification Tools (Split Simulator, 5 Guards, Bloxchain, Hedera x402, ENSv2)</span>
+          <ChevronDown className="w-4 h-4 text-[var(--muted)]" />
+        </summary>
+
+        <div className="mt-5 space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <section className="lg:col-span-6 mono-subcard rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-[var(--text)]" />
+                  <h3 className="text-[15px] font-semibold text-[var(--text)]">
+                    Multi-Pool Profit Split Preview
+                  </h3>
+                </div>
+                {connectedWallet && splitSymbol && splitSymbol !== "ETH" && (
+                  <button
+                    type="button"
+                    onClick={() => void onMintTestTokens(splitSymbol)}
+                    disabled={busyAction !== null}
+                    className="text-[12px] font-medium text-[var(--text)] underline underline-offset-4 disabled:opacity-45"
+                  >
+                    Faucet {splitSymbol}
+                  </button>
                 )}
               </div>
-            </div>
-          </div>
-        )}
-      </section>
 
-      {/* DEMO 2: PROFIT-MAXIMIZING MULTI-POOL SPLIT + 5-GUARD VERIFIER */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <section className="lg:col-span-6 mono-card rounded-2xl p-6 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Coins className="w-4 h-4 text-[var(--text)]" />
-                <h2 className="text-[16px] font-semibold text-[var(--text)]">
-                  Multi-Pool Profit-Maximizing Split Engine
-                </h2>
-              </div>
-              {connectedWallet && splitSymbol && splitSymbol !== "ETH" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={splitSymbol}
+                  onChange={(e) => {
+                    setSplitSymbol(e.target.value);
+                    setSplitAmount("");
+                  }}
+                  aria-label="Select demo token"
+                  className="h-9 rounded-full bg-[var(--surface)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)]"
+                >
+                  {tokenOptions.length === 0 ? (
+                    <option value="">Loading...</option>
+                  ) : (
+                    tokenOptions.map((sym) => (
+                      <option key={sym} value={sym}>
+                        {sym}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <input
+                  type="number"
+                  value={splitAmount}
+                  onChange={(e) => setSplitAmount(e.target.value)}
+                  placeholder={splitPresetAmount || "Amount"}
+                  aria-label="Demo investment amount"
+                  className="w-32 h-9 rounded-full bg-[var(--surface)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)] tabular-nums"
+                />
                 <button
                   type="button"
-                  onClick={() => void onMintTestTokens(splitSymbol)}
-                  disabled={busyAction !== null}
-                  className="text-[12px] font-medium text-[var(--text)] underline underline-offset-4 disabled:opacity-45"
+                  onClick={() => void runSplitPreview()}
+                  disabled={demoBusy !== null || !agentOnline}
+                  className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
                 >
-                  Faucet {splitSymbol}
+                  {demoBusy === "split-preview" ? "Computing..." : "Compute Live Split"}
                 </button>
-              )}
-            </div>
-            <p className="text-[13px] text-[var(--muted)]">
-              Test how water-filling optimization allocates larger capital across multiple pools to
-              avoid TVL dilution and maximize net annual profit.
-            </p>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={splitSymbol}
-                onChange={(e) => {
-                  setSplitSymbol(e.target.value);
-                  setSplitAmount("");
-                }}
-                aria-label="Select demo token"
-                className="h-9 rounded-full bg-[var(--surface-muted)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)]"
-              >
-                {tokenOptions.length === 0 ? (
-                  <option value="">Loading live tokens...</option>
-                ) : (
-                  tokenOptions.map((sym) => (
-                    <option key={sym} value={sym}>
-                      {sym}
-                    </option>
-                  ))
-                )}
-              </select>
-              <input
-                type="number"
-                value={splitAmount}
-                onChange={(e) => setSplitAmount(e.target.value)}
-                placeholder={splitPresetAmount || "Amount"}
-                aria-label="Demo investment amount"
-                className="w-32 h-9 rounded-full bg-[var(--surface-muted)] border border-[var(--border-strong)] px-3.5 text-[13px] font-medium text-[var(--text)] tabular-nums"
-              />
-              {smallPresetAmount && splitPresetAmount && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSplitAmount(smallPresetAmount);
-                      void runSplitPreview(splitSymbol, smallPresetAmount);
-                    }}
-                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] tabular-nums"
-                  >
-                    5% TVL ({smallPresetAmount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSplitAmount(splitPresetAmount);
-                      void runSplitPreview(splitSymbol, splitPresetAmount);
-                    }}
-                    className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] tabular-nums"
-                  >
-                    75% TVL (Triggers Split)
-                  </button>
-                </>
+              {splitResult && (
+                <div className="p-3.5 rounded-xl bg-[var(--surface)] border border-[var(--border-subtle)] space-y-2 text-[12px] tabular-nums">
+                  <div className="flex items-center justify-between font-semibold text-[var(--text)]">
+                    <span>{splitResult.strategy}</span>
+                    <span>{(splitResult.blendedApyBps / 100).toFixed(2)}% Blended APY</span>
+                  </div>
+                  <p className="text-[var(--muted)]">{splitResult.summary}</p>
+                  {splitResult.allocations.map((a) => (
+                    <div key={a.poolId} className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text)]">
+                        {a.sharePct}% &rarr; {a.poolName}
+                      </span>
+                      <span className="text-[var(--muted)]">
+                        {a.amount.toLocaleString()} {splitResult.symbol}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
+            </section>
+
+            <section className="lg:col-span-6 mono-subcard rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[var(--text)]" />
+                  <h3 className="text-[15px] font-semibold text-[var(--text)]">
+                    5-Tier Defense Engine &amp; Guard-4 Blocks
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void runVerifyGuards()}
+                  disabled={demoBusy !== null || !agentOnline}
+                  className="h-8 px-3.5 rounded-full mono-btn-primary text-[12px] font-medium disabled:opacity-45"
+                >
+                  {demoBusy === "verify-guards" ? "Verifying..." : "Verify 5 Guards"}
+                </button>
+              </div>
+              <p className="text-[12px] text-[var(--muted)]">
+                Currently blocked live on Sepolia: {criticalPools.length} vaults. Policy:{" "}
+                {policy ? `${policy.fastVelocityDropPct}%` : "—"}/
+                {policy ? `${policy.sustainedDrainDropPct}%` : "—"}/
+                {policy ? `${policy.maxTvlDropPct}%` : "—"} drops.
+              </p>
+              {guardReport && (
+                <div className="space-y-1.5 text-[12px]">
+                  {guardReport.scenarios.map((sc) => (
+                    <div
+                      key={sc.id}
+                      className="p-2 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
+                    >
+                      <span className="font-medium text-[var(--text)]">{sc.label}</span>
+                      <span className="px-2 py-0.5 rounded-full status-err-pill text-[11px] font-medium shrink-0">
+                        {sc.withdrawPct}% Exit · {sc.hcsAlertLevel}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <section className="mono-subcard rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text)]">
+                  <Lock className="w-4 h-4" /> Bloxchain GuardController
+                </span>
+                {autopilotVaultAddress && (
+                  <a
+                    href={`https://sepolia.etherscan.io/address/${bloxchainAccount || autopilotVaultAddress}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] underline text-[var(--muted)]"
+                  >
+                    Contract
+                  </a>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onTestGuardrail("ALLOWED")}
+                  disabled={busyAction !== null}
+                  className="h-8 px-3 rounded-full mono-btn-primary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> ALLOWED
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onTestGuardrail("REJECTED")}
+                  disabled={busyAction !== null}
+                  className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
+                >
+                  <XCircle className="w-3.5 h-3.5" /> REJECTED
+                </button>
+              </div>
+              {guardrailTrace && (
+                <div className="text-[11px] text-[var(--muted)] break-all">
+                  {guardrailTrace.title}: {guardrailTrace.detail}
+                </div>
+              )}
+            </section>
+
+            <section className="mono-subcard rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text)]">
+                  <Activity className="w-4 h-4" /> Hedera x402 + HCS
+                </span>
+                <span className="text-[12px] text-[var(--muted)] tabular-nums">
+                  {pnlSummary ? `Net ${pnlSummary.netProfitHbar.toFixed(4)} HBAR` : "Live P&L"}
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => void runSplitPreview()}
-                disabled={demoBusy !== null || !agentOnline}
-                className="h-9 px-4 rounded-full mono-btn-primary text-[13px] font-medium disabled:opacity-45"
+                onClick={() => void onRunX402AutoPay()}
+                disabled={busyAction !== null}
+                className="w-full h-8 px-3 rounded-full mono-btn-primary text-[12px] font-medium disabled:opacity-45"
               >
-                {demoBusy === "split-preview" ? "Computing..." : "Compute Live Split"}
+                {busyAction === "x402"
+                  ? "Settling..."
+                  : `Run x402 Check (${capabilities?.x402PriceHbar ?? "Live"} HBAR)`}
               </button>
-            </div>
-
-            {splitResult && (
-              <div className="p-4 rounded-xl mono-subcard space-y-2.5 text-[12px] tabular-nums">
-                <div className="flex items-center justify-between font-semibold text-[var(--text)]">
-                  <span>{splitResult.strategy}</span>
-                  <span>{(splitResult.blendedApyBps / 100).toFixed(2)}% Blended APY</span>
-                </div>
-                <p className="text-[var(--muted)]">{splitResult.summary}</p>
-                {splitResult.allocations.map((a) => (
-                  <div
-                    key={a.poolId}
-                    className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                  >
-                    <span className="font-medium text-[var(--text)]">
-                      {a.sharePct}% &rarr; {a.poolName}
-                    </span>
-                    <span className="text-[var(--muted)]">
-                      {a.amount.toLocaleString()} {splitResult.symbol} (
-                      {(a.preDepositApyBps / 100).toFixed(2)}% pre &rarr;{" "}
-                      {(a.projectedPostDepositApyBps / 100).toFixed(2)}% net)
-                    </span>
-                  </div>
-                ))}
-                {splitResult.optimizationGainYield > 0 && (
-                  <div className="font-semibold text-[var(--ok-text)]">
-                    Profit gain vs. single pool: +{splitResult.optimizationGainYield.toFixed(4)}{" "}
-                    {splitResult.symbol}/yr
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="lg:col-span-6 mono-card rounded-2xl p-6 flex flex-col justify-between gap-4">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[var(--text)]" />
-                <h2 className="text-[16px] font-semibold text-[var(--text)]">
-                  5-Tier Defense Engine &amp; Live Guard-4 Blocks
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => void runVerifyGuards()}
-                disabled={demoBusy !== null || !agentOnline}
-                className="h-8 px-3.5 rounded-full mono-btn-primary text-[12px] font-medium disabled:opacity-45"
-              >
-                {demoBusy === "verify-guards" ? "Verifying..." : "Verify 5 Guards"}
-              </button>
-            </div>
-            <p className="text-[13px] text-[var(--muted)]">
-              Tests all 5 mathematical circuit-breakers against current policy (
-              {policy ? `${policy.fastVelocityDropPct}%` : "—"}/
-              {policy ? `${policy.sustainedDrainDropPct}%` : "—"}/
-              {policy ? `${policy.maxTvlDropPct}%` : "—"} drops,{" "}
-              {policy ? `>${Math.round(policy.maxUtilizationBps / 100)}%` : "—"} util,{" "}
-              {policy ? `>${policy.maxOracleDeviationPct}%` : "—"} oracle) and lists live blocked Sepolia vaults.
-            </p>
-
-            {guardReport ? (
-              <div className="space-y-2 text-[12px]">
-                {guardReport.scenarios.map((sc) => (
-                  <div
-                    key={sc.id}
-                    className="p-2.5 rounded-lg bg-[var(--surface-muted)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                  >
-                    <span className="font-medium text-[var(--text)]">{sc.label}</span>
-                    <span className="px-2 py-0.5 rounded-full status-err-pill text-[11px] font-medium shrink-0">
-                      {sc.withdrawPct}% Exit · {sc.hcsAlertLevel}
-                    </span>
-                  </div>
-                ))}
-                {guardReport.liveBlockedPools.length > 0 && (
-                  <div className="pt-2 text-[11px] text-[var(--muted)]">
-                    <strong className="text-[var(--text)]">
-                      Live Sepolia Pools Blocked Right Now ({guardReport.liveBlockedPools.length}):
-                    </strong>{" "}
-                    {guardReport.liveBlockedPools
-                      .map((b) => `${b.poolName} (${b.utilizationPct}%)`)
-                      .join(" · ")}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="p-4 rounded-xl mono-subcard text-[12px] text-[var(--muted)] space-y-1">
-                <div>
-                  <strong className="text-[var(--text)]">
-                    Currently Blocked Live on Sepolia ({criticalPools.length}):
-                  </strong>{" "}
-                  {criticalPools.length > 0
-                    ? criticalPools
-                        .map((p) => `${p.poolName} (${(p.utilizationBps / 100).toFixed(1)}%)`)
-                        .join(" · ")
-                    : "None flagged right now"}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* DEMO 3: SPONSOR INFRASTRUCTURE (BLOXCHAIN + HEDERA x402 + ENSv2 + LIVE MONITOR SCAN) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <section className="mono-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]">
-              <Lock className="w-4 h-4" /> Bloxchain GuardController
-            </span>
-            {bloxchainAccount && (
-              <a
-                href={`https://sepolia.etherscan.io/address/${bloxchainAccount}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] underline text-[var(--muted)]"
-              >
-                {bloxchainAccount.slice(0, 6)}...{bloxchainAccount.slice(-4)}
-              </a>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => void onTestGuardrail("ALLOWED")}
-              disabled={busyAction !== null}
-              className="h-9 px-3 rounded-full mono-btn-primary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" /> Test ALLOWED
-            </button>
-            <button
-              type="button"
-              onClick={() => void onTestGuardrail("REJECTED")}
-              disabled={busyAction !== null}
-              className="h-9 px-3 rounded-full mono-btn-secondary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
-            >
-              <XCircle className="w-3.5 h-3.5" /> Test REJECTED
-            </button>
-          </div>
-          {guardrailTrace && (
-            <div className="p-3 rounded-xl mono-subcard text-[12px] space-y-1">
-              <div className="font-semibold text-[var(--text)]">{guardrailTrace.title}</div>
-              <div className="text-[var(--muted)] break-all">{guardrailTrace.detail}</div>
-              {guardrailTrace.etherscanUrl && (
+              {monitorEvents[0]?.hcsHashscanUrl && (
                 <a
-                  href={guardrailTrace.etherscanUrl}
+                  href={monitorEvents[0].hcsHashscanUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 underline text-[var(--text)]"
+                  className="inline-flex items-center gap-1 text-[11px] underline text-[var(--text)]"
                 >
-                  Etherscan Proof <ArrowUpRight className="w-3 h-3" />
+                  HCS Receipt #{monitorEvents[0].hcsSequenceNumber} <ArrowUpRight className="w-3 h-3" />
                 </a>
               )}
-            </div>
-          )}
-        </section>
+            </section>
 
-        <section className="mono-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]">
-              <Activity className="w-4 h-4" /> Hedera x402 + HCS
-            </span>
-            <span className="text-[12px] text-[var(--muted)] tabular-nums">
-              {pnlSummary ? `Net ${pnlSummary.netProfitHbar.toFixed(4)} HBAR` : "Live P&L"}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void onRunX402AutoPay()}
-            disabled={busyAction !== null}
-            className="w-full h-9 px-4 rounded-full mono-btn-primary text-[12px] font-medium disabled:opacity-45"
-          >
-            {busyAction === "x402"
-              ? "Settling on Hedera..."
-              : `Run Paid Safety Check (${capabilities?.x402PriceHbar ?? "Live"} HBAR)`}
-          </button>
-          <div className="p-3 rounded-xl mono-subcard text-[12px] space-y-1 tabular-nums">
-            <div>Revenue: {pnlSummary?.totalRevenueHbar.toFixed(4) ?? "0"} HBAR</div>
-            <div>Data Cost: {pnlSummary?.totalCostHbar.toFixed(4) ?? "0"} HBAR</div>
-            {monitorEvents[0]?.hcsHashscanUrl && (
-              <a
-                href={monitorEvents[0].hcsHashscanUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 underline text-[var(--text)]"
-              >
-                Latest HCS Receipt #{monitorEvents[0].hcsSequenceNumber} <ArrowUpRight className="w-3 h-3" />
-              </a>
-            )}
-          </div>
-        </section>
-
-        <section className="mono-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-[var(--text)]">
-              <AlertTriangle className="w-4 h-4" /> ENSv2 &amp; Live Scan
-            </span>
-            <span className="text-[12px] text-[var(--muted)]">
-              {sepoliaAccount ? `${sepoliaAccount.slice(0, 6)}...` : "No wallet"}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => void onResolveEns()}
-              disabled={ensLoading || !ensInput.trim()}
-              className="h-9 px-3 rounded-full mono-btn-secondary text-[12px] font-medium disabled:opacity-45"
-            >
-              {ensLoading ? "Resolving..." : "Verify ENSv2"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void onRefreshScan()}
-              disabled={busyAction !== null}
-              className="h-9 px-3 rounded-full mono-btn-primary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> Scan Now
-            </button>
-          </div>
-          {ensResult && (
-            <div className="p-3 rounded-xl mono-subcard text-[12px] space-y-1">
-              <div className="font-semibold text-[var(--text)]">{ensResult.ensName}</div>
-              <div className="font-mono text-[11px] text-[var(--muted)] truncate">
-                {ensResult.resolvedAddress ?? "Not resolved"}
+            <section className="mono-subcard rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--text)]">
+                  <AlertTriangle className="w-4 h-4" /> ENSv2 &amp; Live Scan
+                </span>
+                <span className="text-[11px] text-[var(--muted)]">
+                  {sepoliaAccount ? `${sepoliaAccount.slice(0, 6)}...` : "No wallet"}
+                </span>
               </div>
-              <div className="text-[var(--muted)]">
-                Policy: {ensResult.records?.maxTvlDropPct ?? policy?.maxTvlDropPct ?? "—"}% /{" "}
-                {ensResult.records?.windowSec != null
-                  ? `${Math.round(ensResult.records.windowSec / 60)}m`
-                  : policy
-                    ? `${Math.round(policy.windowMs / 60000)}m`
-                    : "—"}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void onResolveEns()}
+                  disabled={ensLoading || !ensInput.trim()}
+                  className="h-8 px-3 rounded-full mono-btn-secondary text-[12px] font-medium disabled:opacity-45"
+                >
+                  {ensLoading ? "Resolving..." : "Verify ENSv2"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onRefreshScan()}
+                  disabled={busyAction !== null}
+                  className="h-8 px-3 rounded-full mono-btn-primary text-[12px] font-medium inline-flex items-center justify-center gap-1 disabled:opacity-45"
+                >
+                  <RefreshCw className="w-3 h-3" /> Scan Now
+                </button>
               </div>
-            </div>
-          )}
-        </section>
-      </div>
+              {ensResult && (
+                <div className="text-[11px] text-[var(--muted)] truncate">
+                  {ensResult.ensName}: {ensResult.resolvedAddress ?? "Not resolved"}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

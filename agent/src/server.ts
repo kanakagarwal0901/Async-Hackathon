@@ -512,7 +512,7 @@ app.post("/api/demo/abnormality-rescue", async (req, res) => {
     let demoStakeTxHash: string | undefined;
     let demoStakeEtherscanUrl: string | undefined;
     const activeBalance = (targetPool.userStaked ?? 0) + (targetPool.autopilotDeployed ?? 0);
-    if (activeBalance < 10) {
+    if (activeBalance <= 0.0001) {
       const stakeRes = await staker.stakeInPoolOnChain(targetPool, 250);
       demoStakeTxHash = stakeRes.supplyTxHash;
       demoStakeEtherscanUrl = stakeRes.etherscanUrl;
