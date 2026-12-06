@@ -148,6 +148,26 @@ function createSepoliaBatchClient(sepoliaRpcUrl: string) {
   });
 }
 
+async function safePreviewUserPosition(
+  client: ReturnType<typeof createSepoliaBatchClient>,
+  vaultAddr: Address,
+  args: readonly [Address, number, Address, Address, Address]
+): Promise<readonly [bigint, bigint, bigint]> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await client.readContract({
+        address: vaultAddr,
+        abi: AUTOPILOT_VAULT_VIEW_ABI,
+        functionName: "previewUserPosition",
+        args,
+      });
+    } catch {
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  return [0n, 0n, 0n] as const;
+}
+
 async function discoverAaveV3Sepolia(
   client: ReturnType<typeof createSepoliaBatchClient>,
   agentAddress: Address | null
@@ -246,14 +266,13 @@ async function discoverAaveV3Sepolia(
             })
           : Promise.resolve(0n),
         agentAddress && vaultAddr
-          ? client
-              .readContract({
-                address: vaultAddr,
-                abi: AUTOPILOT_VAULT_VIEW_ABI,
-                functionName: "previewUserPosition",
-                args: [agentAddress, 0, poolAddress, aTokenAddress, reserve.tokenAddress],
-              })
-              .catch(() => [0n, 0n, 0n] as const)
+          ? safePreviewUserPosition(client, vaultAddr, [
+              agentAddress,
+              0,
+              poolAddress,
+              aTokenAddress,
+              reserve.tokenAddress,
+            ])
           : Promise.resolve([0n, 0n, 0n] as const),
       ]);
 
@@ -498,14 +517,13 @@ async function discoverGuardedYieldPoolsSepolia(
             })
           : Promise.resolve(0n),
         agentAddress && vaultAddr
-          ? client
-              .readContract({
-                address: vaultAddr,
-                abi: AUTOPILOT_VAULT_VIEW_ABI,
-                functionName: "previewUserPosition",
-                args: [agentAddress, 1, poolAddr, poolAddr, assetAddr],
-              })
-              .catch(() => [0n, 0n, 0n] as const)
+          ? safePreviewUserPosition(client, vaultAddr, [
+              agentAddress,
+              1,
+              poolAddr,
+              poolAddr,
+              assetAddr,
+            ])
           : Promise.resolve([0n, 0n, 0n] as const),
       ]);
 

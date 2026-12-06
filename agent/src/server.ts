@@ -127,20 +127,48 @@ app.get("/api/pools/discover", async (req, res) => {
   try {
     const caller = parseCallerAddress(req.query.caller);
     const currentState = monitor.getSnapshotState();
-    const callerChanged = caller
-      ? currentState.discovery.callerAddress?.toLowerCase() !== caller.toLowerCase()
-      : currentState.discovery.callerAddress !== null;
-    const forceFresh =
-      req.query.fresh === "1" || currentState.discovery.pools.length === 0 || callerChanged;
+    const forceFresh = req.query.fresh === "1" || currentState.discovery.pools.length === 0;
+
+    if (caller) {
+      const callerChanged =
+        currentState.discovery.callerAddress?.toLowerCase() !== caller.toLowerCase();
+      const state =
+        forceFresh || callerChanged
+          ? await monitor.scanNow(
+              `Live discovery for caller ${caller.slice(0, 6)}...${caller.slice(-4)}`,
+              caller
+            )
+          : currentState;
+      res.json({
+        policy: detector.getPolicy(),
+        ...state,
+      });
+      return;
+    }
+
+    // Anonymous request (no ?caller=): never overwrite monitor's active tracked caller,
+    // and mask per-user fields cleanly in the response so another user's balances never leak.
     const state = forceFresh
-      ? await monitor.scanNow(
-          caller ? `Live discovery for caller ${caller.slice(0, 6)}...${caller.slice(-4)}` : "Live on-chain pool discovery",
-          caller
-        )
+      ? await monitor.scanNow("Live on-chain pool discovery")
       : currentState;
+
     res.json({
       policy: detector.getPolicy(),
       ...state,
+      discovery: {
+        ...state.discovery,
+        callerAddress: null,
+        pools: state.discovery.pools.map((p) => ({
+          ...p,
+          stakerAddress: null,
+          userStaked: 0,
+          directStaked: 0,
+          autopilotDeployed: 0,
+          autopilotStandby: 0,
+          walletBalance: 0,
+        })),
+      },
+      stakedPools: [],
     });
   } catch (err) {
     res.status(500).json({

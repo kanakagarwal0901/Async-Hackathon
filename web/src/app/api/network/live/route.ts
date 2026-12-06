@@ -135,7 +135,8 @@ export async function GET(req: NextRequest) {
     process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";
   const sepoliaClient = createPublicClient({
     chain: sepolia,
-    transport: http(sepoliaRpc, { timeout: 12_000 }),
+    batch: { multicall: { wait: 25, batchSize: 1024 } },
+    transport: http(sepoliaRpc, { batch: { wait: 20 }, timeout: 12_000 }),
   });
 
   // Resolve protocol identities dynamically from ENSv2, while keeping user stakes strictly

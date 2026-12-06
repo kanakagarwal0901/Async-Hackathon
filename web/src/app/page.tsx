@@ -163,6 +163,7 @@ export default function SentinelYieldConsole() {
   const [selectedPoolId, setSelectedPoolId] = useState<string | null>(null);
   const prevInvestSymbolRef = useRef<string | null>(null);
   const connectedWalletRef = useRef<string | null>(null);
+  const syncSeqRef = useRef<number>(0);
   const [monitorEvents, setMonitorEvents] = useState<MonitorEvent[]>([]);
   const [blacklistedPools, setBlacklistedPools] = useState<BlacklistedPoolEntry[]>([]);
   const [scanCount, setScanCount] = useState<number>(0);
@@ -233,7 +234,11 @@ export default function SentinelYieldConsole() {
     }
     if (discovery?.discoveredAtMs) setLastUpdatedMs(discovery.discoveredAtMs);
 
-    if (Array.isArray(discovery?.pools)) {
+    const expectedWallet = connectedWalletRef.current?.toLowerCase() ?? null;
+    const payloadCaller = discovery?.callerAddress ? discovery.callerAddress.toLowerCase() : null;
+    const callerMatches = expectedWallet ? payloadCaller === expectedWallet : payloadCaller === null;
+
+    if (Array.isArray(discovery?.pools) && callerMatches) {
       const merged: LivePool[] = discovery.pools.map((raw) => {
         const poolId = String(raw.poolId || "");
         const ev = evalMap.get(poolId);
@@ -311,7 +316,9 @@ export default function SentinelYieldConsole() {
 
   const syncLivePools = useCallback(
     async (forceAgentScan = false, callerOverride?: string) => {
-      const targetCaller = callerOverride !== undefined ? callerOverride : activeCaller;
+      const seq = ++syncSeqRef.current;
+      const targetCaller =
+        callerOverride !== undefined ? callerOverride : connectedWalletRef.current || "";
       const liveQuery = targetCaller ? `?caller=${encodeURIComponent(targetCaller)}` : "";
 
       try {
@@ -329,21 +336,25 @@ export default function SentinelYieldConsole() {
               })
             : undefined,
         });
+        if (seq !== syncSeqRef.current) return;
         if (agentRes.ok) {
           const agentJson = (await agentRes.json()) as Record<string, unknown>;
+          if (seq !== syncSeqRef.current) return;
           setAgentOnline(true);
           applyAgentState(agentJson);
           setLoadingPools(false);
           return;
         }
       } catch {
+        if (seq !== syncSeqRef.current) return;
         setAgentOnline(false);
       }
 
       try {
         const res = await fetch(`/api/network/live${liveQuery}`, { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok || seq !== syncSeqRef.current) return;
         const data = await res.json();
+        if (seq !== syncSeqRef.current) return;
         if (data.hederaAccount) setHederaAccount(data.hederaAccount);
         setHederaBalance(data.hederaHbarBalance ?? null);
         if (data.agentSepoliaAccount) setAgentSepoliaAccount(data.agentSepoliaAccount);
@@ -355,7 +366,15 @@ export default function SentinelYieldConsole() {
         }
         if (data.bloxchainAccount) setBloxchainAccount(data.bloxchainAccount);
         if (data.discoveredAtMs) setLastUpdatedMs(data.discoveredAtMs);
-        if (Array.isArray(data.pools)) setPools(data.pools);
+        if (Array.isArray(data.pools)) {
+          const expected = connectedWalletRef.current?.toLowerCase() ?? null;
+          const fallbackCaller = data.sepoliaAccount
+            ? String(data.sepoliaAccount).toLowerCase()
+            : null;
+          if (expected ? fallbackCaller === expected : fallbackCaller === null) {
+            setPools(data.pools);
+          }
+        }
       } finally {
         setLoadingPools(false);
       }
