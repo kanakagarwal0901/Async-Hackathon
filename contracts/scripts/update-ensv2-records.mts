@@ -19,6 +19,7 @@ const AGENT_BASE_URL = (process.env.AGENT_PUBLIC_URL?.trim() || "http://localhos
 const DESIRED_RECORDS: Array<[string, string]> = [
   ["agent.a2a", `${AGENT_BASE_URL}/.well-known/agent.json`],
   ["agent.mcp", `${AGENT_BASE_URL}/api/mcp`],
+  ["agent.x402_endpoint", `${AGENT_BASE_URL}/api/x402/protect`],
   [
     "agent.registry",
     "hedera:testnet:hcs/0.0.11750161,eip155:11155111:0xbB3c688E93CcDEEDA9Ce7cA0a2c907Ef05eD1B11",
